@@ -1,6 +1,6 @@
 dist:
   name: otelcol-index
-  description: OTel Collector com o conector tenantindex
+  description: OTel Collector with the tenantindex connector
   output_path: /out
 receivers:
   - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0

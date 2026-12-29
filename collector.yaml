@@ -1,6 +1,6 @@
-# Exemplo: tenant no atributo tenant.id do resource (padrao do laboratorio).
-# O conector routing leva os spans a tenant de origem; o tenantindex recebe uma copia
-# e gera um span por par (trace, tenant) para a tenant index.
+# Example: tenant in the tenant.id resource attribute (lab default).
+# The routing connector sends spans to their own tenant; tenantindex receives a copy
+# and emits one span per (trace, tenant) pair for the index tenant.
 receivers:
   otlp:
     protocols:
@@ -29,7 +29,7 @@ exporters:
         flush_timeout: 200ms
 service:
   pipelines:
-    traces/entrada: {receivers: [otlp], exporters: [routing, tenantindex]}
+    traces/in: {receivers: [otlp], exporters: [routing, tenantindex]}
     traces/a: {receivers: [routing], exporters: [otlp_http/a]}
     traces/b: {receivers: [routing], exporters: [otlp_http/b]}
     traces/c: {receivers: [routing], exporters: [otlp_http/c]}

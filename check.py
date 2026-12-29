@@ -1,4 +1,4 @@
-"""Gera traces espalhados e confere o indice que o Collector gravou sozinho."""
+"""Generate spread-out traces and check the index written by the Collector, and the proxy."""
 import itertools, secrets, time
 from lab import COLLECTOR, DIRECT, INDEX, PROXY, fetch, get_raw, get_trace, lookup, received, send, wait_ready
 
@@ -8,21 +8,21 @@ wait_ready(COLLECTOR, PROXY)
 before = received()
 
 expected = {}
-for combo in combos * 3:                       # 7 combinacoes x 3 = 21 traces
+for combo in combos * 3:                       # 7 combinations x 3 = 21 traces
     tid, now, parent, ids = secrets.token_hex(16), time.time_ns(), "", {}
-    for i in range(6):                         # cadeia de 6 spans alternando as tenants
+    for i in range(6):                         # chain of 6 spans, alternating tenants
         tenant, sid = combo[i % len(combo)], secrets.token_hex(8)
         send(tenant, tid, f"svc-{tenant}", [(sid, parent, f"op-{i}", {"lab.tenant": tenant},
                                              now + i * 10**6, now + (12 - i) * 10**6)])
         ids[sid], parent = tenant, sid
     expected[tid] = (sorted(combo), ids)
 
-outside, now = secrets.token_hex(16), time.time_ns()  # trace que nao passou pelo Collector: fora do indice
+outside, now = secrets.token_hex(16), time.time_ns()  # trace that bypassed the Collector: not in the index
 for tenant in TENANTS:
     send(tenant, outside, "svc", [(secrets.token_hex(8), "", "op", {"lab.tenant": tenant}, now, now + 10**6)], DIRECT)
 missing = secrets.token_hex(16)
 deadline = time.time() + 60
-while time.time() < deadline:                  # espera os dados ficarem consultaveis
+while time.time() < deadline:                  # wait until the data can be queried
     if all(len(fetch(t)[1]) == 6 for t in expected) and len(get_trace(outside, TENANTS)) == 3:
         break
     time.sleep(2)
@@ -33,31 +33,31 @@ fails = 0
 def check(name, ok):
     global fails
     fails += not ok
-    print("OK   " if ok else "FALHA", name)
+    print("OK  " if ok else "FAIL", name)
 
 
 res = {t: fetch(t) for t in expected}
-check("indice devolve exatamente as tenants de cada trace", all(res[t][0] == e[0] for t, e in expected.items()))
-check("trace completo: mesmos spans enviados, cada um na sua tenant",
+check("index returns exactly the tenants of each trace", all(res[t][0] == e[0] for t, e in expected.items()))
+check("full trace: same spans as sent, each in its own tenant",
       all({s: v["attrs"]["lab.tenant"] for s, v in res[t][1].items()} == e[1] for t, e in expected.items()))
-check("todo span tem o pai presente (trace sem buracos)",
+check("every span has its parent (no gaps in the trace)",
       all(v["parent"] in ("", *res[t][1]) for t in expected for v in res[t][1].values()))
-check("spans dos dados chegam sem repeticao", all(len(get_raw(t, e[0])) == 6 for t, e in expected.items()))
-check("controle: uma tenant sozinha devolve so parte do trace espalhado",
+check("data spans come back without duplicates", all(len(get_raw(t, e[0])) == 6 for t, e in expected.items()))
+check("control: a single tenant returns only part of a spread-out trace",
       all(0 < len(get_trace(t, [e[0][0]])) < 6 for t, e in expected.items() if len(e[0]) > 1))
-check("trace inexistente nao aparece no indice", lookup(missing) == [])
-check("componente: so com o trace ID, sem header, devolve todos os spans",
+check("unknown trace is not in the index", lookup(missing) == [])
+check("proxy: trace ID alone, no header, returns every span",
       all(get_trace(t, [], PROXY) == res[t][1] for t in expected))
-check("componente: trace fora do indice e achado pelas tenants do header",
+check("proxy: trace not in the index is found through the header's tenants",
       lookup(outside) == [] and len(get_trace(outside, TENANTS, PROXY)) == 3)
-deadline = time.time() + 60                    # a lista de tenants demora alguns segundos para sair
+deadline = time.time() + 60                    # the tenant list takes a few seconds to show up
 while not (found := get_trace(outside, [], PROXY)) and time.time() < deadline:
     time.sleep(2)
-check("componente: trace fora do indice, sem header, e achado pela lista do proprio indice", len(found) == 3)
-check("componente: trace inexistente, sem header, devolve 404", get_trace(missing, [], PROXY) == {})
-check("componente: trace inexistente devolve 404", get_trace(missing, TENANTS, PROXY) == {})
+check("proxy: trace not in the index, no header, is found through the index's own tenant list", len(found) == 3)
+check("proxy: unknown trace, no header, returns 404", get_trace(missing, [], PROXY) == {})
+check("proxy: unknown trace returns 404", get_trace(missing, TENANTS, PROXY) == {})
 pairs, raw = sum(len(e[0]) for e in expected.values()), sum(len(get_raw(t, [INDEX])) for t in expected)
-check(f"indice sem repeticao: {pairs} pares, {raw} registros", raw == pairs)
+check(f"index has no duplicates: {pairs} pairs, {raw} records", raw == pairs)
 
 
 def delta(kind):
@@ -68,8 +68,8 @@ def delta(kind):
 
 for kind in ("spans", "bytes"):
     index, data = delta(kind)
-    print(f"volume em {kind}: dados={data} indice={index} (+{100 * index / data:.1f}%)")
+    print(f"volume in {kind}: data={data} index={index} (+{100 * index / data:.1f}%)")
 print()
-print(f"{len(expected)} traces testados, {fails} falha(s)")
-print("exemplo em 3 tenants:", next(t for t, e in expected.items() if len(e[0]) == 3))
+print(f"{len(expected)} traces tested, {fails} failure(s)")
+print("example in 3 tenants:", next(t for t, e in expected.items() if len(e[0]) == 3))
 raise SystemExit(bool(fails))

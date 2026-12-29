@@ -12,8 +12,6 @@ query against Tempo with all of them. In Grafana, it is a regular Tempo data sou
 Only the proxy and the index format are the core of the project. `collector/` is an example of how
 to write the index. Anything else works too, as long as it follows the format below.
 
-Code comments, script output and error messages are currently in Portuguese.
-
 ## The proxy
 
 - Trace ID lookup: reads the `index` tenant and forwards the query with `X-Scope-OrgID: a|b|c`.
@@ -120,7 +118,7 @@ Tempo rejected the writes with a 429 error.
 
 ## When the index pays off
 
-`medir_proxy.py`, with 500 tenants, 262,000 spans and traces spread over 3 tenants. Time per lookup
+`bench_proxy.py`, with 500 tenants, 262,000 spans and traces spread over 3 tenants. Time per lookup
 with the data already in complete blocks, one lookup at a time (median / p95 in ms):
 
 | Tenants listed | Search all | Proxy with index |
@@ -142,9 +140,9 @@ packages.
 
 ```
 docker compose up -d --build
-python3 testar.py                 # generates 21 traces and checks the index and the proxy
-python3 consultar.py <trace_id>   # shows the tenants and the trace tree
-python3 medir_proxy.py            # benchmark, on a freshly created lab (about 2 min)
+python3 check.py                  # generates 21 traces and checks the index and the proxy
+python3 show_trace.py <trace_id>  # shows the tenants and the trace tree
+python3 bench_proxy.py            # benchmark, on a freshly created lab (about 2 min)
 docker compose down -v            # deletes the lab and its data
 ```
 
@@ -155,7 +153,7 @@ export COLLECTOR_CONFIG=collector-header.yaml TENANT_VIA=header
 ```
 
 Grafana: http://127.0.0.1:3000, admin with no password, for local use only. In Explore, choose
-"Tempo (com indice)" and paste a trace ID in the TraceQL tab.
+"Tempo (with index)" and paste a trace ID in the TraceQL tab.
 
 Unit tests: `go test -race ./...` in `proxy/` and in `collector/tenantindexconnector/`.
 

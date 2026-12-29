@@ -1,9 +1,9 @@
-# A tenant index recebe um registro de cada trace de todas as tenants. Com o limite
-# padrao de traces ativos (10 mil), o Tempo descarta registros sem avisar quem envia.
-# Os limites daqui substituem os padroes, nao se somam: por isso a taxa tambem e definida.
+# The index tenant receives a record for every trace of every tenant. With the default
+# limit of 10,000 live traces, Tempo drops records without telling the sender.
+# Limits set here replace the defaults instead of adding to them, so the rate is set too.
 overrides:
   index:
     ingestion:
-      max_traces_per_user: 0  # sem limite; em producao, dimensione pelo total de traces ativos
+      max_traces_per_user: 0  # no limit; in production, size it for the total of live traces
       rate_limit_bytes: 30000000
       burst_size_bytes: 30000000

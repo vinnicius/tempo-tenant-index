@@ -16,7 +16,7 @@ import (
 
 const retryAfterError = 5 * time.Second
 
-// tenantList guarda as tenants que receberam traces no período, lidas do índice.
+// tenantList caches the tenants that received traces in the window, read from the index.
 type tenantList struct {
 	fetch  func(ctx context.Context) ([]string, error)
 	ttl    time.Duration
@@ -25,7 +25,7 @@ type tenantList struct {
 	expiry time.Time
 }
 
-// get devolve a lista, renovando-a quando vence. Se a renovação falhar, mantém a anterior.
+// get returns the list, refreshing it when it expires. If the refresh fails, it keeps the old one.
 func (l *tenantList) get(ctx context.Context) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -34,18 +34,18 @@ func (l *tenantList) get(ctx context.Context) []string {
 	}
 	list, err := l.fetch(ctx)
 	switch {
-	case ctx.Err() != nil: // o cliente desistiu; a próxima requisição tenta de novo
+	case ctx.Err() != nil: // the client gave up; the next request tries again
 	case err != nil:
-		slog.Error("falha ao listar as tenants do índice", "erro", err)
+		slog.Error("failed to list the tenants in the index", "error", err)
 		l.expiry = time.Now().Add(retryAfterError)
-	case len(list) == 0: // índice vazio ou recém-criado: não guarda
+	case len(list) == 0: // empty or brand new index: do not cache
 	default:
 		l.list, l.expiry = list, time.Now().Add(l.ttl)
 	}
 	return l.list
 }
 
-// activeTenants consulta no índice os valores de index.tenant no período.
+// activeTenants asks the index for the index.tenant values in the window.
 func (p *proxy) activeTenants(ctx context.Context) ([]string, error) {
 	now := time.Now()
 	u := p.tempo.JoinPath("api/v2/search/tag/span." + tenantAttr + "/values")
@@ -68,7 +68,7 @@ func (p *proxy) activeTenants(ctx context.Context) ([]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Tempo respondeu %s", resp.Status)
+		return nil, fmt.Errorf("Tempo answered %s", resp.Status)
 	}
 	var body struct {
 		TagValues []struct {

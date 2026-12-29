@@ -1,11 +1,11 @@
-"""Uso: python3 consultar.py <trace_id>"""
+"""Usage: python3 show_trace.py <trace_id>"""
 import sys
 from lab import fetch
 
 tenants, spans = fetch(sys.argv[1])
 if not tenants:
-    sys.exit("trace nao esta no indice")
-print("tenants no indice:", "|".join(tenants))
+    sys.exit("trace is not in the index")
+print("tenants in the index:", "|".join(tenants))
 print("spans:", len(spans))
 
 

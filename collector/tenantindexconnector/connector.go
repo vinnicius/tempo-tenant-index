@@ -1,5 +1,5 @@
-// Package tenantindexconnector gera um span mínimo por par (trace, tenant),
-// com o mesmo trace ID do original, para ser gravado na tenant de índice.
+// Package tenantindexconnector emits one minimal span per (trace, tenant) pair,
+// with the same trace ID as the original, to be written to the index tenant.
 package tenantindexconnector
 
 import (
@@ -58,10 +58,10 @@ func (*indexer) Capabilities() consumer.Capabilities {
 	return consumer.Capabilities{MutatesData: false}
 }
 
-// ConsumeTraces nunca devolve erro: uma falha no índice não pode fazer o cliente
-// reenviar os spans originais, que seguem por outro caminho.
+// ConsumeTraces never returns an error: an index failure must not make the client
+// resend the original spans, which take another path.
 func (i *indexer) ConsumeTraces(ctx context.Context, td ptrace.Traces) error {
-	// Menor início de cada par (trace, tenant) neste lote.
+	// Earliest start of each (trace, tenant) pair in this batch.
 	starts := map[pair]pcommon.Timestamp{}
 	missing := 0
 	for _, rs := range td.ResourceSpans().All() {
@@ -83,7 +83,7 @@ func (i *indexer) ConsumeTraces(ctx context.Context, td ptrace.Traces) error {
 		}
 	}
 	if missing > 0 {
-		i.log.Warn("spans fora do índice: tenant ausente ou ambígua", zap.Int("spans", missing))
+		i.log.Warn("spans left out of the index: tenant missing or ambiguous", zap.Int("spans", missing))
 	}
 
 	out := ptrace.NewTraces()
@@ -109,17 +109,17 @@ func (i *indexer) ConsumeTraces(ctx context.Context, td ptrace.Traces) error {
 		return nil
 	}
 	if err := i.next.ConsumeTraces(ctx, out); err != nil {
-		// Esquece os pares para tentar de novo quando chegarem mais spans deles.
+		// Forget the pairs, to try again when more of their spans arrive.
 		for _, p := range added {
 			i.seen.Remove(p)
 		}
-		i.log.Error("falha ao gravar o índice", zap.Int("pares", len(added)), zap.Error(err))
+		i.log.Error("failed to write the index", zap.Int("pairs", len(added)), zap.Error(err))
 	}
 	return nil
 }
 
-// tenantOf lê a tenant do atributo ou do header, conforme a configuração.
-// Devolve "" quando ela falta ou, no header, quando há mais de um valor.
+// tenantOf reads the tenant from the attribute or the header, as configured.
+// It returns "" when it is missing or, for the header, when there is more than one value.
 func (i *indexer) tenantOf(ctx context.Context, res pcommon.Resource) string {
 	if i.cfg.TenantAttribute != "" {
 		if v, ok := res.Attributes().Get(i.cfg.TenantAttribute); ok {
@@ -133,7 +133,7 @@ func (i *indexer) tenantOf(ctx context.Context, res pcommon.Resource) string {
 	return ""
 }
 
-// spanID é sempre o mesmo para o mesmo par.
+// spanID is always the same for the same pair.
 func spanID(id pcommon.TraceID, tenant string) pcommon.SpanID {
 	sum := sha256.Sum256([]byte(id.String() + "/" + tenant))
 	return pcommon.SpanID(sum[:8])

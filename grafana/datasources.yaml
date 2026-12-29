@@ -1,9 +1,9 @@
 apiVersion: 1
 datasources:
-  # Aponta para o proxy. O header vale para as buscas e serve de reserva
-  # quando o trace nao esta no indice.
-  - name: Tempo (com indice)
-    uid: tempo-com-indice
+  # Points to the proxy. The header applies to searches and is the fallback
+  # when the trace is not in the index.
+  - name: Tempo (with index)
+    uid: tempo-with-index
     type: tempo
     access: proxy
     isDefault: true
@@ -13,7 +13,7 @@ datasources:
       streamingEnabled: {search: false, metrics: false}
     secureJsonData:
       httpHeaderValue1: tenant-a|tenant-b|tenant-c
-  - name: Tempo (so o indice)
+  - name: Tempo (index only)
     uid: tempo-index
     type: tempo
     access: proxy

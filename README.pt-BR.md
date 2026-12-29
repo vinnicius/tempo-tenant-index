@@ -115,7 +115,7 @@ Tempo recusou os envios com erro 429.
 
 ## Quando o índice compensa
 
-`medir_proxy.py`, com 500 tenants, 262 mil spans e traces em 3 tenants. Tempo por busca, já com os
+`bench_proxy.py`, com 500 tenants, 262 mil spans e traces em 3 tenants. Tempo por busca, já com os
 dados em blocos completos, uma busca por vez (mediana / p95 em ms):
 
 | Tenants listadas | Buscar em todas | Proxy com índice |
@@ -136,9 +136,9 @@ Tempo 3.1.2, Collector 0.167.0 e Grafana 13.4.1. Requer Docker e Python 3, sem p
 
 ```
 docker compose up -d --build
-python3 testar.py                 # gera 21 traces e confere índice e proxy
-python3 consultar.py <trace_id>   # mostra as tenants e a árvore do trace
-python3 medir_proxy.py            # medição, em um laboratório recém-criado (cerca de 2 min)
+python3 check.py                  # gera 21 traces e confere índice e proxy
+python3 show_trace.py <trace_id>  # mostra as tenants e a árvore do trace
+python3 bench_proxy.py            # medição, em um laboratório recém-criado (cerca de 2 min)
 docker compose down -v            # apaga o laboratório e os dados dele
 ```
 
@@ -149,7 +149,7 @@ export COLLECTOR_CONFIG=collector-header.yaml TENANT_VIA=header
 ```
 
 Grafana: http://127.0.0.1:3000, administrador sem senha, só para uso local. Em Explore, escolha
-"Tempo (com indice)" e cole um trace ID na aba TraceQL.
+"Tempo (with index)" e cole um trace ID na aba TraceQL.
 
 Testes unitários: `go test -race ./...` em `proxy/` e em `collector/tenantindexconnector/`.
 

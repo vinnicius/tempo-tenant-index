@@ -1,16 +1,16 @@
-"""Compara a busca por trace ID pelo proxy (com indice) com a busca em N tenants de uma vez.
+"""Compare trace ID lookup through the proxy (with the index) and across N tenants at once.
 
-Uso, com o laboratorio no ar e vazio: python3 medir_proxy.py
-Os dados e o indice sao gravados direto no Tempo, sem passar pelo Collector.
+Usage, with the lab running and empty: python3 bench_proxy.py
+Data and index are written straight to Tempo, bypassing the Collector.
 """
 import concurrent.futures as cf, http.client, json, random, re, secrets, statistics as st, time, urllib.parse
 from lab import DIRECT, INDEX, PROXY, TEMPO, _attr, _http, get_trace, wait_ready
 import urllib.request
 
-TOTAL = 500                              # tenants com dados
-SIZES = [5, 10, 25, 50, 100, 250, 500]   # quantas tenants a busca direta lista
-FILL, SPANS = 100, 5                     # traces por tenant, spans por trace
-ROUNDS, PER_ROUND = 4, 10                # 40 buscas por ponto, cada uma com um trace diferente
+TOTAL = 500                              # tenants with data
+SIZES = [5, 10, 25, 50, 100, 250, 500]   # how many tenants the direct lookup lists
+FILL, SPANS = 100, 5                     # traces per tenant, spans per trace
+ROUNDS, PER_ROUND = 4, 10                # 40 lookups per point, each with a different trace
 tenants = [f"t{i:04d}" for i in range(TOTAL)]
 random.seed(1)
 
@@ -25,7 +25,7 @@ def post(tenant, items):
                                  {"Content-Type": "application/json", "X-Scope-OrgID": tenant})
     with _http.open(req, timeout=30) as r:
         if json.loads(r.read() or b"{}").get("partialSuccess"):
-            raise RuntimeError("Tempo recusou parte dos spans")
+            raise RuntimeError("Tempo rejected some of the spans")
 
 
 def spans(tid, extra):
@@ -43,7 +43,7 @@ def discarded():
 
 
 wait_ready()
-variants = ["todas", "indice", "ideal"]  # ideal: ja sabendo as 3 tenants, sem consultar o indice
+variants = ["all", "index", "ideal"]  # ideal: the 3 tenants already known, no index lookup
 data, index, targets = {t: [] for t in tenants}, [], {}
 for n in SIZES:
     for v in variants:
@@ -52,7 +52,7 @@ for n in SIZES:
             tid, where = secrets.token_hex(16), random.sample(tenants[:n], 3)
             targets[n, v].append((tid, where))
             for t in where:
-                data[t] += spans(tid, {"k": "alvo"})
+                data[t] += spans(tid, {"k": "target"})
                 index.append((tid, secrets.token_hex(8), {"index.tenant": t}))
 for t in tenants:
     for _ in range(FILL):
@@ -63,28 +63,28 @@ start = time.time()
 with cf.ThreadPoolExecutor(8) as ex:
     list(ex.map(lambda t: post(t, data[t]), tenants))
     list(ex.map(lambda i: post(INDEX, index[i:i + 2000]), range(0, len(index), 2000)))
-print(f"{sum(map(len, data.values()))} spans em {TOTAL} tenants, {len(index)} registros no indice, {time.time() - start:.0f}s")
+print(f"{sum(map(len, data.values()))} spans in {TOTAL} tenants, {len(index)} records in the index, {time.time() - start:.0f}s")
 
 host = {u: urllib.parse.urlparse(u).netloc for u in (TEMPO, PROXY)}
 conn = {u: http.client.HTTPConnection(h, timeout=60) for u, h in host.items()}
-errors, reserve = {}, {}  # reserve: buscas em que o proxy nao achou o indice e usou as N tenants
+errors, fallback = {}, {}  # fallback: lookups where the proxy missed the index and used the N tenants
 
 
 def one(n, v, tid, where):
-    url = PROXY if v == "indice" else TEMPO
-    org = {"todas": tenants[:n], "indice": tenants[:n], "ideal": sorted(where)}[v]
+    url = PROXY if v == "index" else TEMPO
+    org = {"all": tenants[:n], "index": tenants[:n], "ideal": sorted(where)}[v]
     t0 = time.perf_counter()
     conn[url].request("GET", f"/api/v2/traces/{tid}", headers={"X-Scope-OrgID": "|".join(org), "Accept": "application/json"})
     r = conn[url].getresponse()
     body = r.read()
     ms = (time.perf_counter() - t0) * 1000
     ok = r.status == 200 and body.count(b'"spanId"') == 3 * SPANS
-    if v == "indice" and r.getheader("X-Trace-Index") != "hit":
-        reserve[n] = reserve.get(n, 0) + 1
+    if v == "index" and r.getheader("X-Trace-Index") != "hit":
+        fallback[n] = fallback.get(n, 0) + 1
     if not ok:
         got = body.count(b'"spanId"')
-        print(f"  ERRADA: {n} {v} HTTP {r.status} spans={got}/{3 * SPANS} origem={r.getheader('X-Trace-Index')} "
-              f"trace={tid}; repetindo direto: {len(get_trace(tid, where))}")
+        print(f"  WRONG: {n} {v} HTTP {r.status} spans={got}/{3 * SPANS} source={r.getheader('X-Trace-Index')} "
+              f"trace={tid}; direct retry: {len(get_trace(tid, where))}")
         errors[n, v, r.status] = errors.get((n, v, r.status), 0) + 1
     return ms
 
@@ -100,25 +100,25 @@ def measure(label):
                 lat[n, v].append(one(n, v, tid, where))
             used[n, v] += cpu() - c0
     q = ROUNDS * PER_ROUND
-    print(f"\n{label}: mediana / p95 em ms, e CPU do Tempo por busca em ms")
-    print("tenants | todas                 | proxy com indice      | ideal (3 tenants)")
+    print(f"\n{label}: median / p95 in ms, and Tempo CPU per lookup in ms")
+    print("tenants | all                   | proxy with index      | ideal (3 tenants)")
     for n in SIZES:
         cells = [f"{st.median(lat[n, v]):6.1f} /{sorted(lat[n, v])[int(q * .95) - 1]:6.1f} {used[n, v] / q * 1000:6.1f}" for v in variants]
         print(f"{n:7d} | " + " | ".join(cells))
 
 
 deadline = time.time() + 60
-last = targets[SIZES[-1], "todas"][-1]
+last = targets[SIZES[-1], "all"][-1]
 while len(get_trace(last[0], last[1])) != 3 * SPANS and time.time() < deadline:
     time.sleep(1)
-for n in SIZES:                          # aquecimento
+for n in SIZES:                          # warm-up
     for v in variants:
         one(n, v, *targets[n, v][0])
-errors.clear(), reserve.clear()
-measure("Dados recentes")
-print("\naguardando 75 s para os dados irem para blocos completos...")
+errors.clear(), fallback.clear()
+measure("Recent data")
+print("\nwaiting 75 s for the data to move to complete blocks...")
 time.sleep(75)
-measure("Blocos completos")
-print("\nspans descartados pelo Tempo:", discarded() or "nenhum")
-print("respostas erradas ou incompletas:", {f"{n} tenants, {v}, HTTP {s}": c for (n, v, s), c in errors.items()} or "nenhuma")
-print("buscas pelo proxy que usaram a reserva, por numero de tenants:", reserve or "nenhuma")
+measure("Complete blocks")
+print("\nspans discarded by Tempo:", discarded() or "none")
+print("wrong or incomplete answers:", {f"{n} tenants, {v}, HTTP {s}": c for (n, v, s), c in errors.items()} or "none")
+print("proxy lookups that used the fallback, by number of tenants:", fallback or "none")

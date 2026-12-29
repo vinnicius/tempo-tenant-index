@@ -24,7 +24,7 @@ func setup(t *testing.T, next consumer.Traces, size int) func(tenants []string, 
 	c, err := f.CreateTracesToTraces(context.Background(), connectortest.NewNopSettings(f.Type()), cfg, next)
 	require.NoError(t, err)
 	return func(tenants []string, ids ...byte) error {
-		// Como os receivers fazem com include_metadata: true.
+		// As receivers do with include_metadata: true.
 		ctx := client.NewContext(context.Background(), client.Info{
 			Metadata: client.NewMetadata(map[string][]string{"X-Scope-OrgID": tenants})})
 		td := ptrace.NewTraces()
@@ -42,8 +42,8 @@ func TestOneSpanPerTraceAndTenant(t *testing.T) {
 	sink := &consumertest.TracesSink{}
 	send := setup(t, sink, 100)
 	require.NoError(t, send([]string{"a"}, 1, 1, 2)) // 2 traces
-	require.NoError(t, send([]string{"a"}, 1, 2))    // já gravados
-	require.NoError(t, send([]string{"b"}, 1))       // outra tenant
+	require.NoError(t, send([]string{"a"}, 1, 2))    // already written
+	require.NoError(t, send([]string{"b"}, 1))       // another tenant
 	require.Equal(t, 3, sink.SpanCount())
 
 	s := sink.AllTraces()[1].ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
@@ -72,7 +72,7 @@ func TestIndexFailureIsHiddenAndRetried(t *testing.T) {
 	sink, fail := &consumertest.TracesSink{}, true
 	next, err := consumer.NewTraces(func(ctx context.Context, td ptrace.Traces) error {
 		if fail {
-			return errors.New("fora do ar")
+			return errors.New("down")
 		}
 		return sink.ConsumeTraces(ctx, td)
 	})
@@ -112,7 +112,7 @@ func TestTenantFromResourceAttribute(t *testing.T) {
 	c, err := f.CreateTracesToTraces(context.Background(), connectortest.NewNopSettings(f.Type()), cfg, sink)
 	require.NoError(t, err)
 
-	// Um lote com várias tenants; sem atributo e a própria index ficam de fora.
+	// One batch with several tenants; no attribute and the index tenant itself are left out.
 	td := ptrace.NewTraces()
 	for _, tenant := range []string{"a", "b", "a", "", "index"} {
 		rs := td.ResourceSpans().AppendEmpty()

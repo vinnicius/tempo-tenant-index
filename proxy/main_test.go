@@ -29,33 +29,33 @@ func TestProxy(t *testing.T) {
 		indexStatus        int
 		index              string
 		status             int
-		org, source        string // o que chega ao Tempo e de onde veio
-		list               string // resposta da lista de tenants
+		org, source        string // what reaches Tempo and where it came from
+		list               string // tenant list response
 		searchAll          bool
 	}{
-		{"usa o índice sem header", trace, "", 200, indexBody("b", "a", "b"), 200, "a|b", "hit", "", false},
-		{"índice vence o header", trace, "x", 200, indexBody("a"), 200, "a", "hit", "", false},
-		{"rota antiga de trace", "/api/traces/abc123", "", 200, indexBody("a"), 200, "a", "hit", "", false},
-		{"fora do índice (404) usa o header", trace, "x|y", 404, "", 200, "x|y", "header", "", false},
-		{"fora do índice (vazio) usa o header", trace, "x", 200, `{"trace":{}}`, 200, "x", "header", "", false},
-		{"índice com erro usa o header", trace, "x", 500, "", 200, "x", "header", "", false},
-		{"fora do índice e sem header", trace, "", 404, "", 404, "", "", "", false},
-		{"índice com erro e sem header", trace, "", 500, "", 502, "", "", "", false},
-		{"ignora tenant inválida e a do índice", trace, "", 200, indexBody("a|z", "index", "b"), 200, "b", "hit", "", false},
-		{"busca passa direto", "/api/search", "x", 200, indexBody("a"), 200, "x", "", "", false},
-		{"sem header, fora do índice: usa a lista", trace, "", 404, "", 200, "a|b", "list", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
-		{"sem header, índice com erro: usa a lista", trace, "", 500, "", 200, "a|b", "list", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
-		{"o header vence a lista", trace, "x", 404, "", 200, "x", "header", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
-		{"busca sem header, opção desligada", "/api/search", "", 200, "", 200, "", "", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
-		{"busca sem header, opção ligada", "/api/search", "", 200, "", 200, "a|b", "", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, true},
-		{"busca com header, opção ligada", "/api/search", "x", 200, "", 200, "x", "", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, true},
+		{"uses the index without a header", trace, "", 200, indexBody("b", "a", "b"), 200, "a|b", "hit", "", false},
+		{"index wins over the header", trace, "x", 200, indexBody("a"), 200, "a", "hit", "", false},
+		{"old trace route", "/api/traces/abc123", "", 200, indexBody("a"), 200, "a", "hit", "", false},
+		{"not in the index (404) uses the header", trace, "x|y", 404, "", 200, "x|y", "header", "", false},
+		{"not in the index (empty) uses the header", trace, "x", 200, `{"trace":{}}`, 200, "x", "header", "", false},
+		{"failing index uses the header", trace, "x", 500, "", 200, "x", "header", "", false},
+		{"not in the index and no header", trace, "", 404, "", 404, "", "", "", false},
+		{"failing index and no header", trace, "", 500, "", 502, "", "", "", false},
+		{"ignores invalid tenants and the index tenant", trace, "", 200, indexBody("a|z", "index", "b"), 200, "b", "hit", "", false},
+		{"search goes straight through", "/api/search", "x", 200, indexBody("a"), 200, "x", "", "", false},
+		{"no header, not in the index: uses the list", trace, "", 404, "", 200, "a|b", "list", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
+		{"no header, failing index: uses the list", trace, "", 500, "", 200, "a|b", "list", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
+		{"header wins over the list", trace, "x", 404, "", 200, "x", "header", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
+		{"search without a header, option off", "/api/search", "", 200, "", 200, "", "", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
+		{"search without a header, option on", "/api/search", "", 200, "", 200, "a|b", "", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, true},
+		{"search with a header, option on", "/api/search", "x", 200, "", 200, "x", "", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var org, query string
 			tempo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get(orgHeader) == "index" && strings.Contains(r.URL.Path, "/search/tag/") {
 					if r.URL.Path != "/api/v2/search/tag/span.index.tenant/values" || r.URL.Query().Get("start") == "" {
-						t.Errorf("lista pedida errado: %s", r.URL)
+						t.Errorf("wrong list request: %s", r.URL)
 					}
 					fmt.Fprint(w, cmp.Or(c.list, "{}"))
 					return
@@ -76,10 +76,10 @@ func TestProxy(t *testing.T) {
 			rec := httptest.NewRecorder()
 			newProxy(u, options{indexTenant: "index", window: time.Hour, ttl: time.Minute, searchAll: c.searchAll}).ServeHTTP(rec, req)
 			if rec.Code != c.status || org != c.org || rec.Header().Get(sourceHeader) != c.source {
-				t.Fatalf("status=%d org=%q origem=%q", rec.Code, org, rec.Header().Get(sourceHeader))
+				t.Fatalf("status=%d org=%q source=%q", rec.Code, org, rec.Header().Get(sourceHeader))
 			}
 			if c.status == 200 && query != "start=1&end=2" {
-				t.Fatalf("query perdida: %q", query)
+				t.Fatalf("query lost: %q", query)
 			}
 		})
 	}
@@ -91,15 +91,15 @@ func TestTenantListCache(t *testing.T) {
 	want := func(list []string, n int) {
 		t.Helper()
 		if got := l.get(context.Background()); !slices.Equal(got, list) || calls != n {
-			t.Fatalf("lista=%v chamadas=%d", got, calls)
+			t.Fatalf("list=%v calls=%d", got, calls)
 		}
 	}
 	reply = nil
-	want(nil, 1) // lista vazia não é guardada
+	want(nil, 1) // an empty list is not cached
 	reply = []string{"a"}
 	want([]string{"a"}, 2)
-	want([]string{"a"}, 2) // ainda válida
-	l.expiry, fail = time.Time{}, errors.New("fora do ar")
-	want([]string{"a"}, 3) // falhou: mantém a anterior
-	want([]string{"a"}, 3) // e espera antes de tentar de novo
+	want([]string{"a"}, 2) // still valid
+	l.expiry, fail = time.Time{}, errors.New("down")
+	want([]string{"a"}, 3) // failed: keeps the old one
+	want([]string{"a"}, 3) // and waits before trying again
 }

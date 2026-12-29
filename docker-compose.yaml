@@ -8,7 +8,7 @@ services:
       - ./tempo-overrides.yaml:/etc/tempo-overrides.yaml:ro
       - tempo-data:/var/tempo
     user: "0"
-    ports: ["127.0.0.1:3200:3200", "127.0.0.1:14318:4318"]  # 14318: envio direto, sem indice (testes)
+    ports: ["127.0.0.1:3200:3200", "127.0.0.1:14318:4318"]  # 14318: direct writes, no index (tests)
   collector:
     build: ./collector
     image: tempo-index-lab/collector:0.167.0
@@ -22,7 +22,7 @@ services:
     environment:
       TEMPO_URL: http://tempo:3200
       INDEX_TENANT: index
-      TENANT_LIST_TTL: 2s  # curto so para o laboratorio; o padrao e 1m
+      TENANT_LIST_TTL: 2s  # short for the lab only; the default is 1m
       SEARCH_ALL_TENANTS: ${SEARCH_ALL_TENANTS:-false}
     ports: ["127.0.0.1:3201:3201"]
     depends_on: [tempo]

@@ -1,7 +1,7 @@
-// tempo-index-proxy fica entre o Grafana e o Tempo. Na busca por trace ID ele
-// lê a tenant de índice, descobre as tenants do trace e repassa a busca com todas
-// elas. O resto passa direto, com o X-Scope-OrgID que veio na requisição.
-// Sem esse header, a lista de tenants ativas do próprio índice serve de reserva.
+// tempo-index-proxy sits between Grafana and Tempo. For a trace ID lookup, it
+// reads the index tenant, finds the trace's tenants and forwards the query with all
+// of them. Everything else goes straight through, with the request's X-Scope-OrgID.
+// Without that header, the index's own list of active tenants is the fallback.
 package main
 
 import (
@@ -24,10 +24,10 @@ import (
 
 const (
 	orgHeader    = "X-Scope-OrgID"
-	sourceHeader = "X-Trace-Index" // ver as constantes source*
-	sourceHit    = "hit"           // o índice tinha as tenants do trace
-	sourceOrg    = "header"        // reserva: tenants do header da requisição
-	sourceList   = "list"          // reserva: tenants ativas segundo o índice
+	sourceHeader = "X-Trace-Index" // see the source* constants
+	sourceHit    = "hit"           // the index had the trace's tenants
+	sourceOrg    = "header"        // fallback: tenants in the request header
+	sourceList   = "list"          // fallback: active tenants according to the index
 	tenantAttr   = "index.tenant"
 	maxIndexBody = 8 << 20
 )
@@ -40,9 +40,9 @@ var (
 type proxy struct {
 	tempo       *url.URL
 	indexTenant string
-	window      time.Duration // período em que uma tenant conta como ativa
-	searchAll   bool          // sem header, usa a lista também nas buscas (TraceQL)
-	auth        string        // Authorization usado para listar as tenants
+	window      time.Duration // how far back a tenant counts as active
+	searchAll   bool          // without a header, use the list for searches (TraceQL) too
+	auth        string        // Authorization used to list the tenants
 	active      *tenantList
 	client      *http.Client
 	forward     *httputil.ReverseProxy
@@ -68,7 +68,7 @@ func newProxy(tempo *url.URL, o options) *proxy {
 	return p
 }
 
-// usable diz se o nome pode ir para o header junto com outros.
+// usable reports whether the name can go in the header along with others.
 func (p *proxy) usable(tenant string) bool {
 	return tenant != p.indexTenant && validTenant.MatchString(tenant)
 }
@@ -87,19 +87,19 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id, source := m[1], sourceHit
 	tenants, err := p.lookup(r.Context(), id, r.Header)
 	if err != nil {
-		slog.Error("falha ao ler o índice", "trace", id, "erro", err)
+		slog.Error("failed to read the index", "trace", id, "error", err)
 	}
-	// Trace antigo, não indexado ou índice fora do ar: usa o header ou, sem ele, a lista.
+	// Old trace, not indexed, or index down: use the header or, without one, the list.
 	if len(tenants) == 0 {
 		source = sourceOrg
 		if r.Header.Get(orgHeader) == "" {
 			source, tenants = sourceList, p.active.get(r.Context())
 			if len(tenants) == 0 {
-				msg, status := "trace fora do índice", http.StatusNotFound
+				msg, status := "trace not in the index", http.StatusNotFound
 				if err != nil {
-					msg, status = "índice indisponível", http.StatusBadGateway
+					msg, status = "index unavailable", http.StatusBadGateway
 				}
-				http.Error(w, msg+", e não há lista de tenants para procurar", status)
+				http.Error(w, msg+", and there is no tenant list to search", status)
 				return
 			}
 		}
@@ -107,7 +107,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(tenants) > 0 {
 		r.Header.Set(orgHeader, strings.Join(tenants, "|"))
 	}
-	slog.Info("trace", "id", id, "origem", source, "tenants", strings.Count(r.Header.Get(orgHeader), "|")+1)
+	slog.Info("trace", "id", id, "source", source, "tenants", strings.Count(r.Header.Get(orgHeader), "|")+1)
 	w.Header().Set(sourceHeader, source)
 	p.forward.ServeHTTP(w, r)
 }
@@ -129,7 +129,7 @@ type traceResponse struct {
 	} `json:"trace"`
 }
 
-// lookup devolve as tenants do trace, ordenadas e sem repetição.
+// lookup returns the trace's tenants, sorted and without duplicates.
 func (p *proxy) lookup(ctx context.Context, id string, in http.Header) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.tempo.JoinPath("api/v2/traces", id).String(), nil)
 	if err != nil {
@@ -149,7 +149,7 @@ func (p *proxy) lookup(ctx context.Context, id string, in http.Header) ([]string
 		return nil, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Tempo respondeu %s", resp.Status)
+		return nil, fmt.Errorf("Tempo answered %s", resp.Status)
 	}
 	var body traceResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxIndexBody)).Decode(&body); err != nil {
@@ -172,11 +172,11 @@ func (p *proxy) lookup(ctx context.Context, id string, in http.Header) ([]string
 	return slices.Compact(tenants), nil
 }
 
-// duration lê uma duração positiva do ambiente, como 24h ou 1m.
+// duration reads a positive duration from the environment, such as 24h or 1m.
 func duration(name, def string) time.Duration {
 	d, err := time.ParseDuration(cmp.Or(os.Getenv(name), def))
 	if err != nil || d <= 0 {
-		slog.Error("duração inválida", "variavel", name)
+		slog.Error("invalid duration", "variable", name)
 		os.Exit(1)
 	}
 	return d
@@ -185,7 +185,7 @@ func duration(name, def string) time.Duration {
 func main() {
 	tempo, err := url.Parse(os.Getenv("TEMPO_URL"))
 	if err != nil || tempo.Host == "" {
-		slog.Error("defina TEMPO_URL, por exemplo http://tempo:3200")
+		slog.Error("set TEMPO_URL, for example http://tempo:3200")
 		os.Exit(1)
 	}
 	o := options{
@@ -200,9 +200,9 @@ func main() {
 		Handler:           newProxy(tempo, o),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	slog.Info("pronto", "addr", srv.Addr, "tempo", tempo.Redacted(), "busca_em_todas", o.searchAll)
+	slog.Info("ready", "addr", srv.Addr, "tempo", tempo.Redacted(), "search_all", o.searchAll)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		slog.Error("servidor parou", "erro", err)
+		slog.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
 }
