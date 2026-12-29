@@ -113,7 +113,8 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("trace", "id", id, "source", source, "tenants", strings.Count(r.Header.Get(orgHeader), "|")+1)
 	w.Header().Set(sourceHeader, source)
-	if strings.HasPrefix(r.URL.Path, "/api/v2/") { // v1 answers have no status field
+	// v1 answers have no status field, and a filter (q) leaves parents out on purpose.
+	if strings.HasPrefix(r.URL.Path, "/api/v2/") && r.URL.Query().Get("q") == "" {
 		r.Header.Del("Accept-Encoding") // the check needs the answer uncompressed
 		p.traces.ServeHTTP(w, r)
 		return

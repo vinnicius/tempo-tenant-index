@@ -46,11 +46,16 @@ O proxy confere em memória se o pai de cada span está na resposta. Se faltar a
 - registra um aviso no log
 
 A checagem acrescenta cerca de 0,02 ms para 100 spans e 3 ms para 10 mil na nossa medição. Ela só
-cobre `/api/v2/traces` em protobuf, que é o que o Grafana pede, até 64 MB por trace.
+cobre `/api/v2/traces` em protobuf, que é o que o Grafana pede, até 64 MB por trace. Traces
+filtrados com `q` (as opções de filtro desse tipo de consulta) não são conferidos, porque um filtro
+deixa pais de fora de propósito.
 
-Esse span existe porque o Grafana 13.4.1 recebe a mensagem, mas não a mostra na tela do trace. Ele não
-é um dado real: o intervalo de tempo é o dos filhos conhecidos, e ele conta no número de spans e de
-serviços da tela.
+No Grafana, a mensagem aparece abaixo da consulta no tipo **Trace ID**, que o plugin do data source do
+Tempo tem desde a versão 13.4.0 (testamos a 13.5.1). O tipo TraceQL, usado pelos links de trace dos
+resultados de busca, não a mostra.
+
+O span aparece nos dois e indica onde está a lacuna. Ele não é um dado real: o intervalo de tempo é
+o dos filhos conhecidos, e ele conta no número de spans e de serviços da tela.
 
 Um pai ausente nem sempre é falha do índice: os dados podem ainda estar chegando, ou um serviço no
 caminho pode não enviar os spans dele.
@@ -202,7 +207,7 @@ export COLLECTOR_CONFIG=collector-header.yaml TENANT_VIA=header
 Para testar a busca por serviço, também com o laboratório parado, use `export INDEX_SERVICES=true`.
 
 Grafana: http://127.0.0.1:3000, administrador sem senha, só para uso local. Em Explore, escolha
-"Tempo (with index)" e cole um trace ID na aba TraceQL.
+"Tempo (with index)" e cole um trace ID na aba Trace ID.
 
 Testes unitários: `go test -race ./...` em `proxy/` e em `collector/tenantindexconnector/`.
 

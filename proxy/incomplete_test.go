@@ -51,6 +51,7 @@ func TestWarnIfIncomplete(t *testing.T) {
 		{"corrupt answer", "/api/v2/traces/a", protobufType, 200, broken[:len(broken)-3], "", false},
 		{"JSON goes unchecked", "/api/v2/traces/a", "application/json", 200, broken, "", false},
 		{"v1 goes unchecked", "/api/traces/a", protobufType, 200, broken, "", false},
+		{"filtered trace goes unchecked", "/api/v2/traces/a?q=%7Bname%3D%22x%22%7D", protobufType, 200, broken, "", false},
 		{"error answer", "/api/v2/traces/a", protobufType, 500, broken, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {

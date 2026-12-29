@@ -20,8 +20,8 @@ const (
 )
 
 // warnIfIncomplete marks a trace as partial when some span's parent is not in it.
-// Each missing parent gets a labelled placeholder span, because Grafana does not show
-// the partial status. It only uses the answer and never queries Tempo again.
+// Each missing parent gets a labelled placeholder span, to show where the gap
+// is: Grafana shows the message only in its Trace ID query type. It only uses the answer and never queries Tempo again.
 func warnIfIncomplete(resp *http.Response) error {
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), protobufType) {
 		return nil
