@@ -1,0 +1,41 @@
+# Exemplo: tenant no header X-Scope-OrgID. Use com COLLECTOR_CONFIG=collector-header.yaml
+# Os spans seguem para a tenant de origem (traces/dados). O conector tenantindex
+# recebe uma copia e gera um span por par (trace, tenant) para a tenant index.
+extensions:
+  headers_setter:
+    headers:
+      - action: upsert
+        key: X-Scope-OrgID
+        from_context: x-scope-orgid
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        include_metadata: true
+connectors:
+  tenantindex:
+    tenant_header: x-scope-orgid
+    index_tenant: index
+    cache_size: 100000
+exporters:
+  otlp_http/dados:
+    endpoint: http://tempo:4318
+    auth:
+      authenticator: headers_setter
+  otlp_http/index:
+    endpoint: http://tempo:4318
+    headers:
+      X-Scope-OrgID: index
+    sending_queue:
+      batch:
+        flush_timeout: 200ms
+service:
+  extensions: [headers_setter]
+  pipelines:
+    traces/dados:
+      receivers: [otlp]
+      exporters: [otlp_http/dados, tenantindex]
+    traces/index:
+      receivers: [tenantindex]
+      exporters: [otlp_http/index]

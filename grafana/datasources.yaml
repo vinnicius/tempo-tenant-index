@@ -1,0 +1,25 @@
+apiVersion: 1
+datasources:
+  # Aponta para o proxy. O header vale para as buscas e serve de reserva
+  # quando o trace nao esta no indice.
+  - name: Tempo (com indice)
+    uid: tempo-com-indice
+    type: tempo
+    access: proxy
+    isDefault: true
+    url: http://proxy:3201
+    jsonData:
+      httpHeaderName1: X-Scope-OrgID
+      streamingEnabled: {search: false, metrics: false}
+    secureJsonData:
+      httpHeaderValue1: tenant-a|tenant-b|tenant-c
+  - name: Tempo (so o indice)
+    uid: tempo-index
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    jsonData:
+      httpHeaderName1: X-Scope-OrgID
+      streamingEnabled: {search: false, metrics: false}
+    secureJsonData:
+      httpHeaderValue1: index

@@ -1,0 +1,14 @@
+dist:
+  name: otelcol-index
+  description: OTel Collector com o conector tenantindex
+  output_path: /out
+receivers:
+  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0
+exporters:
+  - gomod: go.opentelemetry.io/collector/exporter/otlphttpexporter v0.167.0
+extensions:
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/headerssetterextension v0.167.0
+connectors:
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/connector/routingconnector v0.167.0
+  - gomod: github.com/vinnicius/tempo-tenant-index/collector/tenantindexconnector v0.0.0
+    path: /src/tenantindexconnector

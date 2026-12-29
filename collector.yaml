@@ -1,0 +1,36 @@
+# Exemplo: tenant no atributo tenant.id do resource (padrao do laboratorio).
+# O conector routing leva os spans a tenant de origem; o tenantindex recebe uma copia
+# e gera um span por par (trace, tenant) para a tenant index.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+connectors:
+  tenantindex:
+    tenant_attribute: tenant.id
+    index_tenant: index
+    cache_size: 100000
+  routing:
+    table:
+      - {context: resource, condition: 'attributes["tenant.id"] == "tenant-a"', pipelines: [traces/a]}
+      - {context: resource, condition: 'attributes["tenant.id"] == "tenant-b"', pipelines: [traces/b]}
+      - {context: resource, condition: 'attributes["tenant.id"] == "tenant-c"', pipelines: [traces/c]}
+exporters:
+  otlp_http/a: {endpoint: "http://tempo:4318", headers: {X-Scope-OrgID: tenant-a}}
+  otlp_http/b: {endpoint: "http://tempo:4318", headers: {X-Scope-OrgID: tenant-b}}
+  otlp_http/c: {endpoint: "http://tempo:4318", headers: {X-Scope-OrgID: tenant-c}}
+  otlp_http/index:
+    endpoint: http://tempo:4318
+    headers:
+      X-Scope-OrgID: index
+    sending_queue:
+      batch:
+        flush_timeout: 200ms
+service:
+  pipelines:
+    traces/entrada: {receivers: [otlp], exporters: [routing, tenantindex]}
+    traces/a: {receivers: [routing], exporters: [otlp_http/a]}
+    traces/b: {receivers: [routing], exporters: [otlp_http/b]}
+    traces/c: {receivers: [routing], exporters: [otlp_http/c]}
+    traces/index: {receivers: [tenantindex], exporters: [otlp_http/index]}

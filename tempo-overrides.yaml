@@ -1,0 +1,9 @@
+# A tenant index recebe um registro de cada trace de todas as tenants. Com o limite
+# padrao de traces ativos (10 mil), o Tempo descarta registros sem avisar quem envia.
+# Os limites daqui substituem os padroes, nao se somam: por isso a taxa tambem e definida.
+overrides:
+  index:
+    ingestion:
+      max_traces_per_user: 0  # sem limite; em producao, dimensione pelo total de traces ativos
+      rate_limit_bytes: 30000000
+      burst_size_bytes: 30000000

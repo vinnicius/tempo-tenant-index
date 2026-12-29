@@ -1,0 +1,22 @@
+multitenancy_enabled: true
+server:
+  http_listen_port: 3200
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        http:
+          endpoint: "0.0.0.0:4318"
+query_frontend:
+  multi_tenant_queries_enabled: true
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+usage_report:
+  reporting_enabled: false
+overrides:
+  per_tenant_override_config: /etc/tempo-overrides.yaml

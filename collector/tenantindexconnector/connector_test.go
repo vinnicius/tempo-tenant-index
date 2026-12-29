@@ -1,0 +1,136 @@
+package tenantindexconnector
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/client"
+	"go.opentelemetry.io/collector/connector/connectortest"
+	"go.opentelemetry.io/collector/consumer"
+	"go.opentelemetry.io/collector/consumer/consumertest"
+	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/ptrace"
+)
+
+func setup(t *testing.T, next consumer.Traces, size int) func(tenants []string, ids ...byte) error {
+	f := NewFactory()
+	cfg := f.CreateDefaultConfig().(*Config)
+	cfg.CacheSize = size
+	cfg.TenantHeader = "x-scope-orgid"
+	require.NoError(t, cfg.Validate())
+	c, err := f.CreateTracesToTraces(context.Background(), connectortest.NewNopSettings(f.Type()), cfg, next)
+	require.NoError(t, err)
+	return func(tenants []string, ids ...byte) error {
+		// Como os receivers fazem com include_metadata: true.
+		ctx := client.NewContext(context.Background(), client.Info{
+			Metadata: client.NewMetadata(map[string][]string{"X-Scope-OrgID": tenants})})
+		td := ptrace.NewTraces()
+		spans := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
+		for n, id := range ids {
+			s := spans.AppendEmpty()
+			s.SetTraceID(pcommon.TraceID{id})
+			s.SetStartTimestamp(pcommon.Timestamp(5000 - n))
+		}
+		return c.ConsumeTraces(ctx, td)
+	}
+}
+
+func TestOneSpanPerTraceAndTenant(t *testing.T) {
+	sink := &consumertest.TracesSink{}
+	send := setup(t, sink, 100)
+	require.NoError(t, send([]string{"a"}, 1, 1, 2)) // 2 traces
+	require.NoError(t, send([]string{"a"}, 1, 2))    // já gravados
+	require.NoError(t, send([]string{"b"}, 1))       // outra tenant
+	require.Equal(t, 3, sink.SpanCount())
+
+	s := sink.AllTraces()[1].ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+	require.Equal(t, pcommon.TraceID{1}, s.TraceID())
+	require.Equal(t, spanID(pcommon.TraceID{1}, "b"), s.SpanID())
+	require.Equal(t, map[string]any{"index.tenant": "b"}, s.Attributes().AsRaw())
+}
+
+func TestUsesEarliestStart(t *testing.T) {
+	sink := &consumertest.TracesSink{}
+	require.NoError(t, setup(t, sink, 100)([]string{"a"}, 1, 1, 1))
+	s := sink.AllTraces()[0].ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+	require.Equal(t, pcommon.Timestamp(4998), s.StartTimestamp())
+}
+
+func TestIgnoresMissingAmbiguousAndIndexTenant(t *testing.T) {
+	sink := &consumertest.TracesSink{}
+	send := setup(t, sink, 100)
+	for _, tenants := range [][]string{nil, {""}, {"a", "b"}, {"index"}} {
+		require.NoError(t, send(tenants, 1))
+	}
+	require.Zero(t, sink.SpanCount())
+}
+
+func TestIndexFailureIsHiddenAndRetried(t *testing.T) {
+	sink, fail := &consumertest.TracesSink{}, true
+	next, err := consumer.NewTraces(func(ctx context.Context, td ptrace.Traces) error {
+		if fail {
+			return errors.New("fora do ar")
+		}
+		return sink.ConsumeTraces(ctx, td)
+	})
+	require.NoError(t, err)
+	send := setup(t, next, 100)
+	require.NoError(t, send([]string{"a"}, 1))
+	fail = false
+	require.NoError(t, send([]string{"a"}, 1))
+	require.Equal(t, 1, sink.SpanCount())
+}
+
+func TestEvictedPairIsWrittenAgain(t *testing.T) {
+	sink := &consumertest.TracesSink{}
+	send := setup(t, sink, 1)
+	for _, id := range []byte{1, 2, 1} {
+		require.NoError(t, send([]string{"a"}, id))
+	}
+	require.Equal(t, 3, sink.SpanCount())
+}
+
+func TestConcurrentWritesOnce(t *testing.T) {
+	sink := &consumertest.TracesSink{}
+	send := setup(t, sink, 100)
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() { _ = send([]string{"a"}, 1) })
+	}
+	wg.Wait()
+	require.Equal(t, 1, sink.SpanCount())
+}
+
+func TestTenantFromResourceAttribute(t *testing.T) {
+	f, sink := NewFactory(), &consumertest.TracesSink{}
+	cfg := f.CreateDefaultConfig().(*Config)
+	cfg.TenantAttribute = "tenant.id"
+	require.NoError(t, cfg.Validate())
+	c, err := f.CreateTracesToTraces(context.Background(), connectortest.NewNopSettings(f.Type()), cfg, sink)
+	require.NoError(t, err)
+
+	// Um lote com várias tenants; sem atributo e a própria index ficam de fora.
+	td := ptrace.NewTraces()
+	for _, tenant := range []string{"a", "b", "a", "", "index"} {
+		rs := td.ResourceSpans().AppendEmpty()
+		if tenant != "" {
+			rs.Resource().Attributes().PutStr("tenant.id", tenant)
+		}
+		rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().SetTraceID(pcommon.TraceID{1})
+	}
+	require.NoError(t, c.ConsumeTraces(context.Background(), td))
+	var got []string
+	for _, s := range sink.AllTraces()[0].ResourceSpans().At(0).ScopeSpans().At(0).Spans().All() {
+		v, _ := s.Attributes().Get("index.tenant")
+		got = append(got, v.Str())
+	}
+	require.ElementsMatch(t, []string{"a", "b"}, got)
+}
+
+func TestConfigNeedsExactlyOneSource(t *testing.T) {
+	require.Error(t, (&Config{IndexTenant: "index", CacheSize: 1}).Validate())
+	require.Error(t, (&Config{TenantAttribute: "a", TenantHeader: "b", IndexTenant: "index", CacheSize: 1}).Validate())
+}
