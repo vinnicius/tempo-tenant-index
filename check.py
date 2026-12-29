@@ -1,6 +1,6 @@
 """Generate spread-out traces and check the index written by the Collector, and the proxy."""
 import itertools, secrets, time
-from lab import COLLECTOR, DIRECT, INDEX, PROXY, fetch, get_raw, get_trace, lookup, received, send, wait_ready
+from lab import COLLECTOR, DIRECT, INDEX, PROXY, fetch, get_raw, get_trace, lookup, missing_parents, received, send, wait_ready
 
 TENANTS = ["tenant-a", "tenant-b", "tenant-c"]
 combos = [c for n in (1, 2, 3) for c in itertools.combinations(TENANTS, n)]
@@ -20,10 +20,15 @@ for combo in combos * 3:                       # 7 combinations x 3 = 21 traces
 outside, now = secrets.token_hex(16), time.time_ns()  # trace that bypassed the Collector: not in the index
 for tenant in TENANTS:
     send(tenant, outside, "svc", [(secrets.token_hex(8), "", "op", {"lab.tenant": tenant}, now, now + 10**6)], DIRECT)
+partial, chain = secrets.token_hex(16), [secrets.token_hex(8) for _ in TENANTS]  # a -> b -> c, with b not in the index
+for i, tenant in enumerate(TENANTS):
+    send(tenant, partial, f"svc-{tenant}", [(chain[i], chain[i - 1] if i else "", f"op-{i}", {"lab.tenant": tenant},
+                                             now + i * 10**6, now + (6 - i) * 10**6)], DIRECT if tenant == "tenant-b" else COLLECTOR)
 missing = secrets.token_hex(16)
 deadline = time.time() + 60
 while time.time() < deadline:                  # wait until the data can be queried
-    if all(len(fetch(t)[1]) == 6 for t in expected) and len(get_trace(outside, TENANTS)) == 3:
+    if all(len(fetch(t)[1]) == 6 for t in expected) and len(get_trace(outside, TENANTS)) == 3 \
+            and len(fetch(partial)[1]) == 2:
         break
     time.sleep(2)
 
@@ -56,6 +61,8 @@ while not (found := get_trace(outside, [], PROXY)) and time.time() < deadline:
 check("proxy: trace not in the index, no header, is found through the index's own tenant list", len(found) == 3)
 check("proxy: unknown trace, no header, returns 404", get_trace(missing, [], PROXY) == {})
 check("proxy: unknown trace returns 404", get_trace(missing, TENANTS, PROXY) == {})
+check("proxy: full traces come back without a warning", all(missing_parents(t) == (0, False) for t in expected))
+check("proxy: warns when a span's parent did not come back", missing_parents(partial) == (1, True))
 pairs, raw = sum(len(e[0]) for e in expected.values()), sum(len(get_raw(t, [INDEX])) for t in expected)
 check(f"index has no duplicates: {pairs} pairs, {raw} records", raw == pairs)
 
@@ -72,4 +79,5 @@ for kind in ("spans", "bytes"):
 print()
 print(f"{len(expected)} traces tested, {fails} failure(s)")
 print("example in 3 tenants:", next(t for t, e in expected.items() if len(e[0]) == 3))
+print("example with a missing part:", partial)
 raise SystemExit(bool(fails))

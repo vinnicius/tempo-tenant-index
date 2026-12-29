@@ -46,6 +46,7 @@ type proxy struct {
 	active      *tenantList
 	client      *http.Client
 	forward     *httputil.ReverseProxy
+	traces      *httputil.ReverseProxy // like forward, but warns about incomplete traces
 }
 
 type options struct {
@@ -55,6 +56,7 @@ type options struct {
 }
 
 func newProxy(tempo *url.URL, o options) *proxy {
+	rewrite := func(r *httputil.ProxyRequest) { r.SetURL(tempo) }
 	p := &proxy{
 		tempo:       tempo,
 		indexTenant: o.indexTenant,
@@ -62,7 +64,8 @@ func newProxy(tempo *url.URL, o options) *proxy {
 		searchAll:   o.searchAll,
 		auth:        o.auth,
 		client:      &http.Client{Timeout: 10 * time.Second},
-		forward:     &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(tempo) }},
+		forward:     &httputil.ReverseProxy{Rewrite: rewrite},
+		traces:      &httputil.ReverseProxy{Rewrite: rewrite, ModifyResponse: warnIfIncomplete},
 	}
 	p.active = &tenantList{fetch: p.activeTenants, ttl: o.ttl}
 	return p
@@ -109,6 +112,11 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("trace", "id", id, "source", source, "tenants", strings.Count(r.Header.Get(orgHeader), "|")+1)
 	w.Header().Set(sourceHeader, source)
+	if strings.HasPrefix(r.URL.Path, "/api/v2/") { // v1 answers have no status field
+		r.Header.Del("Accept-Encoding") // the check needs the answer uncompressed
+		p.traces.ServeHTTP(w, r)
+		return
+	}
 	p.forward.ServeHTTP(w, r)
 }
 

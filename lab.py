@@ -73,6 +73,13 @@ def get_trace(trace_id, tenants, url=TEMPO):
     return dict(get_raw(trace_id, tenants, url))
 
 
+def missing_parents(trace_id):
+    """Ask the proxy the way Grafana does (protobuf). Returns (count in the header, whether the body has the warning)."""
+    req = urllib.request.Request(f"{PROXY}/api/v2/traces/{trace_id}", headers={"Accept": "application/protobuf"})
+    with _http.open(req, timeout=20) as r:
+        return int(r.headers.get("X-Trace-Missing-Parents", 0)), b"may be incomplete" in r.read()
+
+
 def lookup(trace_id):
     """Read from the index the tenants the trace appears in."""
     return sorted({s["attrs"]["index.tenant"] for s in get_trace(trace_id, [INDEX]).values()})

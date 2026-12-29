@@ -19,6 +19,8 @@ de como gravar o índice; qualquer outro meio serve, desde que siga o formato ab
   data source enviar um; senão, nas tenants ativas segundo o próprio índice.
 - Demais requisições (busca, TraceQL): passam direto para o Tempo, com o header do data source.
 - A resposta traz `X-Trace-Index` (`hit`, `header` ou `list`), que diz de onde vieram as tenants.
+- Se um span aponta para um pai que não voltou, a resposta é marcada como possivelmente incompleta
+  (veja abaixo). O proxy só avisa: nunca consulta o Tempo de novo por causa disso.
 
 | Variável | Padrão | Uso |
 |---|---|---|
@@ -31,6 +33,21 @@ de como gravar o índice; qualquer outro meio serve, desde que siga o formato ab
 | `TEMPO_AUTHORIZATION` | vazia | Header `Authorization` para listar as tenants, se o Tempo exigir |
 
 Exemplo de data source: `grafana/datasources.yaml`.
+
+### Aviso de trace incompleto
+
+O proxy confere em memória se o pai de cada span está na resposta. Se faltar algum, ele:
+
+- define `status: PARTIAL` e uma `message` na própria resposta do Tempo
+- acrescenta o header `X-Trace-Missing-Parents`, com o número de spans afetados
+- registra um aviso no log
+
+A checagem acrescenta cerca de 0,02 ms para 100 spans e 1,6 ms para 10 mil na nossa medição. Ela só
+cobre `/api/v2/traces` em protobuf, que é o que o Grafana pede, até 64 MB por trace. O Grafana 13.4.1
+recebe a mensagem, mas não a mostra na tela do trace.
+
+Um pai ausente nem sempre é falha do índice: os dados podem ainda estar chegando, ou um serviço no
+caminho pode não enviar os spans dele.
 
 **Autorização fica fora do proxy.** Quem o acessa lê qualquer tenant que esteja no índice. Coloque
 antes dele a camada que decide quem pode ver o quê.
@@ -155,7 +172,11 @@ Testes unitários: `go test -race ./...` em `proxy/` e em `collector/tenantindex
 
 ## Limites conhecidos
 
-- Se o índice tiver só parte das tenants de um trace, a consulta devolve só essa parte, sem aviso.
+- Se o índice tiver só parte das tenants de um trace, a consulta devolve só essa parte. O proxy avisa
+  quando falta o pai de um span, mas uma folha ausente não deixa pista e passa despercebida. É uma
+  escolha: o objetivo é uma visão rápida do trace, não a garantia de que ele está completo. Procurar em
+  todas as tenants para preencher as lacunas anularia esse ganho. Se uma investigação precisar dos
+  spans que faltam, procure-os depois com uma consulta mais cuidadosa, listando as tenants direto no Tempo.
 - Logo após uma carga grande, o Tempo pode deixar de achar por instantes um trace que já achava
   (vimos isso por cerca de 1 a 2 s, com 50 mil traces). No índice, o proxy cai na
   reserva. Nos dados, qualquer consulta ao Tempo está sujeita a isso.

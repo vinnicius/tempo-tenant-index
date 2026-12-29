@@ -20,6 +20,8 @@ to write the index. Anything else works too, as long as it follows the format be
 - Other requests (search, TraceQL): go straight to Tempo, with the data source's header.
 - The response carries `X-Trace-Index` (`hit`, `header` or `list`), which says where the tenants
   came from.
+- If a span points to a parent that did not come back, the answer is marked as possibly incomplete
+  (see below). The proxy only warns: it never queries Tempo again because of it.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -32,6 +34,21 @@ to write the index. Anything else works too, as long as it follows the format be
 | `TEMPO_AUTHORIZATION` | empty | `Authorization` header for listing tenants, if Tempo requires one |
 
 Example data source: `grafana/datasources.yaml`.
+
+### Incomplete trace warning
+
+The proxy checks in memory whether the parent of each span is in the answer. If one is missing, it:
+
+- sets `status: PARTIAL` and a `message` in Tempo's own answer
+- adds the `X-Trace-Missing-Parents` header, with the number of spans affected
+- logs a warning
+
+The check adds about 0.02 ms for 100 spans and 1.6 ms for 10,000 in our benchmark. It covers only
+`/api/v2/traces` in protobuf, which is what Grafana asks for, up to 64 MB per trace. Grafana 13.4.1
+receives the message, but does not show it in the trace view.
+
+A missing parent does not always mean a gap in the index: the data may still be arriving, or a
+service in the path may not report its spans.
 
 **The proxy does not handle authorization.** Anyone who can reach it can read any tenant in the
 index. Put the layer that decides who can see what in front of it.
@@ -159,7 +176,11 @@ Unit tests: `go test -race ./...` in `proxy/` and in `collector/tenantindexconne
 
 ## Known limits
 
-- If the index has only some of a trace's tenants, the lookup returns only that part, with no warning.
+- If the index has only some of a trace's tenants, the lookup returns only that part. The proxy warns
+  when a span's parent is missing, but a missing leaf span leaves no clue and goes unnoticed. This is
+  a deliberate trade-off: the goal is a fast view of the trace, not a guarantee that it is complete.
+  Searching every tenant to fill the gaps would undo that gain. If an investigation needs the missing
+  spans, look for them later with a more careful query, naming the tenants directly in Tempo.
 - Right after a large load, Tempo can briefly stop finding a trace it was already finding (we saw
   this for about 1 to 2 s, with 50,000 traces). For the index, the proxy uses the fallback. For the
   data, any Tempo query is subject to this.
