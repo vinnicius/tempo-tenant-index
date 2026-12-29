@@ -27,7 +27,8 @@ func traceBody(spans ...[2]uint64) []byte {
 			span = append(span, field(4, binary.BigEndian.AppendUint64(nil, s[1]))...)
 		}
 		span = append(span, field(5, []byte("operation"))...)
-		span = protowire.AppendFixed64(protowire.AppendTag(span, 7, protowire.Fixed64Type), 1)
+		span = protowire.AppendFixed64(protowire.AppendTag(span, 7, protowire.Fixed64Type), 100-s[0])
+		span = protowire.AppendFixed64(protowire.AppendTag(span, 8, protowire.Fixed64Type), 100+s[0])
 		trace = append(trace, field(1, append(field(1, nil), field(2, field(2, span))...))...)
 	}
 	return field(1, trace)
@@ -42,7 +43,7 @@ func TestWarnIfIncomplete(t *testing.T) {
 		status                  int
 		body                    []byte
 		missing                 string
-		appended                bool
+		marked                  bool // status and message added by the proxy
 	}{
 		{"complete trace", "/api/v2/traces/a", protobufType, 200, complete, "", false},
 		{"missing parent", "/api/v2/traces/a", protobufType, 200, broken, "2", true},
@@ -69,12 +70,16 @@ func TestWarnIfIncomplete(t *testing.T) {
 			rec := httptest.NewRecorder()
 			newProxy(u, options{indexTenant: "index"}).ServeHTTP(rec, httptest.NewRequest("GET", c.path, nil))
 
-			want := c.body
-			if c.appended {
-				want = appendPartial(bytes.Clone(c.body), 2)
-				if _, partial, err := missingParents(rec.Body.Bytes()); !partial || err != nil {
-					t.Errorf("answer not marked as partial (err=%v)", err)
+			want := bytes.Clone(c.body)
+			if c.missing != "" {
+				// Spans 3 and 4 lost the same parent, 2: one placeholder, covering both.
+				want = gap{id: spanID{7: 2}, traceID: make([]byte, 16), start: 96, end: 104}.appendPlaceholder(want)
+				if gaps, partial, err := findGaps(rec.Body.Bytes()); len(gaps) > 0 || !partial || err != nil {
+					t.Errorf("gaps=%v partial=%v err=%v, want the placeholder to fill the gap", gaps, partial, err)
 				}
+			}
+			if c.marked {
+				want = appendPartial(want, 2)
 			}
 			if rec.Code != c.status || !bytes.Equal(rec.Body.Bytes(), want) || rec.Header().Get(missingHeader) != c.missing {
 				t.Errorf("status=%d missing=%q body changed=%v", rec.Code, rec.Header().Get(missingHeader), !bytes.Equal(rec.Body.Bytes(), want))
@@ -86,7 +91,7 @@ func TestWarnIfIncomplete(t *testing.T) {
 	}
 }
 
-func BenchmarkMissingParents(b *testing.B) {
+func BenchmarkFindGaps(b *testing.B) {
 	for _, n := range []uint64{100, 10_000} {
 		spans := make([][2]uint64, n)
 		for i := range spans {
@@ -96,7 +101,7 @@ func BenchmarkMissingParents(b *testing.B) {
 		b.Run(fmt.Sprintf("%d spans", n), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				missingParents(body)
+				findGaps(body)
 			}
 		})
 	}

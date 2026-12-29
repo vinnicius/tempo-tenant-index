@@ -61,8 +61,8 @@ while not (found := get_trace(outside, [], PROXY)) and time.time() < deadline:
 check("proxy: trace not in the index, no header, is found through the index's own tenant list", len(found) == 3)
 check("proxy: unknown trace, no header, returns 404", get_trace(missing, [], PROXY) == {})
 check("proxy: unknown trace returns 404", get_trace(missing, TENANTS, PROXY) == {})
-check("proxy: full traces come back without a warning", all(missing_parents(t) == (0, False) for t in expected))
-check("proxy: warns when a span's parent did not come back", missing_parents(partial) == (1, True))
+check("proxy: full traces come back without a warning", all(missing_parents(t) == (0, False, False) for t in expected))
+check("proxy: warns and adds a placeholder when a span's parent did not come back", missing_parents(partial) == (1, True, True))
 pairs, raw = sum(len(e[0]) for e in expected.values()), sum(len(get_raw(t, [INDEX])) for t in expected)
 check(f"index has no duplicates: {pairs} pairs, {raw} records", raw == pairs)
 

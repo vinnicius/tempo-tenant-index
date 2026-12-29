@@ -38,13 +38,18 @@ Exemplo de data source: `grafana/datasources.yaml`.
 
 O proxy confere em memória se o pai de cada span está na resposta. Se faltar algum, ele:
 
+- põe um span chamado `missing span`, do serviço `(not found)`, no lugar do pai ausente, com os filhos
+  conhecidos abaixo dele
 - define `status: PARTIAL` e uma `message` na própria resposta do Tempo
 - acrescenta o header `X-Trace-Missing-Parents`, com o número de spans afetados
 - registra um aviso no log
 
-A checagem acrescenta cerca de 0,02 ms para 100 spans e 1,6 ms para 10 mil na nossa medição. Ela só
-cobre `/api/v2/traces` em protobuf, que é o que o Grafana pede, até 64 MB por trace. O Grafana 13.4.1
-recebe a mensagem, mas não a mostra na tela do trace.
+A checagem acrescenta cerca de 0,02 ms para 100 spans e 3 ms para 10 mil na nossa medição. Ela só
+cobre `/api/v2/traces` em protobuf, que é o que o Grafana pede, até 64 MB por trace.
+
+Esse span existe porque o Grafana 13.4.1 recebe a mensagem, mas não a mostra na tela do trace. Ele não
+é um dado real: o intervalo de tempo é o dos filhos conhecidos, e ele conta no número de spans e de
+serviços da tela.
 
 Um pai ausente nem sempre é falha do índice: os dados podem ainda estar chegando, ou um serviço no
 caminho pode não enviar os spans dele.

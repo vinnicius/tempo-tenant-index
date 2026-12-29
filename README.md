@@ -39,13 +39,18 @@ Example data source: `grafana/datasources.yaml`.
 
 The proxy checks in memory whether the parent of each span is in the answer. If one is missing, it:
 
+- adds a placeholder span named `missing span`, from service `(not found)`, in the missing parent's
+  place, with its known children under it
 - sets `status: PARTIAL` and a `message` in Tempo's own answer
 - adds the `X-Trace-Missing-Parents` header, with the number of spans affected
 - logs a warning
 
-The check adds about 0.02 ms for 100 spans and 1.6 ms for 10,000 in our benchmark. It covers only
-`/api/v2/traces` in protobuf, which is what Grafana asks for, up to 64 MB per trace. Grafana 13.4.1
-receives the message, but does not show it in the trace view.
+The check adds about 0.02 ms for 100 spans and 3 ms for 10,000 in our benchmark. It covers only
+`/api/v2/traces` in protobuf, which is what Grafana asks for, up to 64 MB per trace.
+
+The placeholder is there because Grafana 13.4.1 receives the message but does not show it in the
+trace view. It is not real data: its time range is the one of its known children, and it counts in the
+number of spans and services on the screen.
 
 A missing parent does not always mean a gap in the index: the data may still be arriving, or a
 service in the path may not report its spans.
