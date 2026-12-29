@@ -48,7 +48,7 @@ func TestOneSpanPerTraceAndTenant(t *testing.T) {
 
 	s := sink.AllTraces()[1].ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
 	require.Equal(t, pcommon.TraceID{1}, s.TraceID())
-	require.Equal(t, spanID(pcommon.TraceID{1}, "b"), s.SpanID())
+	require.Equal(t, record{pcommon.TraceID{1}, "b", "trace-index"}.spanID(), s.SpanID())
 	require.Equal(t, map[string]any{"index.tenant": "b"}, s.Attributes().AsRaw())
 }
 
@@ -133,4 +133,46 @@ func TestTenantFromResourceAttribute(t *testing.T) {
 func TestConfigNeedsExactlyOneSource(t *testing.T) {
 	require.Error(t, (&Config{IndexTenant: "index", CacheSize: 1}).Validate())
 	require.Error(t, (&Config{TenantAttribute: "a", TenantHeader: "b", IndexTenant: "index", CacheSize: 1}).Validate())
+}
+
+func TestIndexServices(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		f, sink := NewFactory(), &consumertest.TracesSink{}
+		cfg := f.CreateDefaultConfig().(*Config)
+		require.False(t, cfg.IndexServices)
+		cfg.TenantAttribute, cfg.IndexServices = "tenant.id", on
+		c, err := f.CreateTracesToTraces(context.Background(), connectortest.NewNopSettings(f.Type()), cfg, sink)
+		require.NoError(t, err)
+
+		td := ptrace.NewTraces()
+		for _, r := range [][2]string{{"a", "api"}, {"a", "db"}, {"a", "api"}, {"b", "api"}, {"b", ""}} {
+			rs := td.ResourceSpans().AppendEmpty()
+			rs.Resource().Attributes().PutStr("tenant.id", r[0])
+			if r[1] != "" {
+				rs.Resource().Attributes().PutStr("service.name", r[1])
+			}
+			rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().SetTraceID(pcommon.TraceID{1})
+		}
+		require.NoError(t, c.ConsumeTraces(context.Background(), td))
+		require.NoError(t, c.ConsumeTraces(context.Background(), td)) // already written
+
+		var got []string
+		ids := map[pcommon.SpanID]bool{}
+		for _, out := range sink.AllTraces() {
+			for _, rs := range out.ResourceSpans().All() {
+				service, _ := rs.Resource().Attributes().Get("service.name")
+				for _, s := range rs.ScopeSpans().At(0).Spans().All() {
+					tenant, _ := s.Attributes().Get("index.tenant")
+					got = append(got, tenant.Str()+"/"+service.Str())
+					ids[s.SpanID()] = true
+				}
+			}
+		}
+		want := []string{"a/trace-index", "b/trace-index"}
+		if on {
+			want = []string{"a/api", "a/db", "b/api", "b/trace-index"}
+		}
+		require.ElementsMatch(t, want, got)
+		require.Len(t, ids, len(want))
+	}
 }

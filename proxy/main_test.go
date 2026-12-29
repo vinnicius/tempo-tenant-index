@@ -44,6 +44,7 @@ func TestProxy(t *testing.T) {
 		{"ignores invalid tenants and the index tenant", trace, "", 200, indexBody("a|z", "index", "b"), 200, "b", "hit", "", false},
 		{"search goes straight through", "/api/search", "x", 200, indexBody("a"), 200, "x", "", "", false},
 		{"no header, not in the index: uses the list", trace, "", 404, "", 200, "a|b", "list", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
+		{"index tenant in the header: uses the list", trace, "index", 404, "", 200, "a|b", "list", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
 		{"no header, failing index: uses the list", trace, "", 500, "", 200, "a|b", "list", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
 		{"header wins over the list", trace, "x", 404, "", 200, "x", "header", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},
 		{"search without a header, option off", "/api/search", "", 200, "", 200, "", "", `{"tagValues":[{"value":"b"},{"value":"index"},{"value":"a"},{"value":"x|y"}]}`, false},

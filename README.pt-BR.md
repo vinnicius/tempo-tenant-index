@@ -17,6 +17,7 @@ de como gravar o índice; qualquer outro meio serve, desde que siga o formato ab
 - Busca por trace ID: lê a tenant `index` e repassa a busca com `X-Scope-OrgID: a|b|c`.
 - Trace fora do índice, ou índice com erro: procura nas tenants do header `X-Scope-OrgID`, se o
   data source enviar um; senão, nas tenants ativas segundo o próprio índice.
+  Um header só com a tenant do índice conta como ausente.
 - Demais requisições (busca, TraceQL): passam direto para o Tempo, com o header do data source.
 - A resposta traz `X-Trace-Index` (`hit`, `header` ou `list`), que diz de onde vieram as tenants.
 - Se um span aponta para um pai que não voltou, a resposta é marcada como possivelmente incompleta
@@ -101,6 +102,9 @@ Na tenant `index` do próprio Tempo, um span por par (trace, tenant):
 - `traceId`: o mesmo do trace original
 - atributo de span `index.tenant`: nome da tenant (texto)
 
+Opcionalmente, um span por (trace, tenant, serviço), com o serviço original no atributo de resource
+`service.name`. O proxy não o usa; ele serve para buscas (veja "Busca por serviço").
+
 O proxy ignora repetições, então gravar o mesmo par mais de uma vez não altera o resultado, só
 ocupa espaço. O Tempo 3.1.2 não elimina essas repetições na leitura, mesmo com o span ID igual.
 
@@ -121,9 +125,25 @@ os dados sem uma regra por tenant, o Collector contrib tem o processador
 [partitioning](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/partitioningprocessor/README.md)
 (alpha), que não testamos aqui.
 
-Outras opções: `index_tenant` (padrão `index`) e `cache_size`, quantos pares lembrar (padrão 100 mil).
+Outras opções: `index_tenant` (padrão `index`) e `cache_size`, quantos registros lembrar (padrão 100 mil).
 Falha no índice só vai para o log e não afeta os spans originais. Spans sem tenant ficam fora do
 índice e geram um aviso.
+
+### Busca por serviço
+
+Use `index_services: true` no conector para gravar também o `service.name` de cada span. Vem desligado por
+padrão. Depois, crie um data source do tipo Tempo que aponte para o proxy com `X-Scope-OrgID: index`:
+
+1. Procure o serviço, por exemplo `{resource.service.name="checkout"}`. A busca passa só pelo índice, não
+   por todas as tenants.
+2. Clique em um trace ID do resultado. O proxy descobre as tenants dele e abre o trace completo.
+
+Os resultados são registros do índice, então só valem o trace ID e o serviço procurado: o nome é sempre
+`index`, e a duração não é a real. Filtros por outros campos, como erro ou duração, não funcionam ali;
+abra o trace para ver os detalhes. A busca não acha traces gravados antes de ligar a opção.
+
+O custo é um registro por serviço em cada tenant, em vez de um por tenant, e o `cache_size` precisa
+comportar todos. No laboratório, use `INDEX_SERVICES=true` e o data source "Tempo (search the index)".
 
 ## Configurar o Tempo para o índice
 
@@ -179,6 +199,8 @@ Para testar o modo header, comece com o laboratório parado:
 export COLLECTOR_CONFIG=collector-header.yaml TENANT_VIA=header
 ```
 
+Para testar a busca por serviço, também com o laboratório parado, use `export INDEX_SERVICES=true`.
+
 Grafana: http://127.0.0.1:3000, administrador sem senha, só para uso local. Em Explore, escolha
 "Tempo (with index)" e cole um trace ID na aba TraceQL.
 
@@ -200,7 +222,8 @@ Testes unitários: `go test -race ./...` em `proxy/` e em `collector/tenantindex
 - Logo após uma carga grande, o Tempo pode deixar de achar por instantes um trace que já achava
   (vimos isso por cerca de 1 a 2 s, com 50 mil traces). No índice, o proxy cai na
   reserva. Nos dados, qualquer consulta ao Tempo está sujeita a isso.
-- O índice resolve a busca por trace ID. Buscas por outros campos não passam por ele.
+- O índice resolve a busca por trace ID e, opcionalmente, por serviço. Buscas por outros campos não
+  passam por ele.
 - O proxy não atende o streaming (gRPC) do Tempo; ele está desligado nos data sources.
 - No exemplo do Collector, a memória de pares é de cada instância: reiniciar ou ter réplicas gera
   repetições. Se um envio ao índice falhar depois de entrar na fila e esgotar as tentativas, o par

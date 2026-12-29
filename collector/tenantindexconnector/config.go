@@ -14,7 +14,10 @@ type Config struct {
 
 	// IndexTenant is the index tenant. Spans received in it are not indexed.
 	IndexTenant string `mapstructure:"index_tenant"`
-	// CacheSize is how many (trace, tenant) pairs to remember, to avoid writing them again.
+	// IndexServices also records the service.name of the original spans, so that traces
+	// can be searched by service. It writes one record per service, not only per tenant.
+	IndexServices bool `mapstructure:"index_services"`
+	// CacheSize is how many records to remember, to avoid writing them again.
 	CacheSize int `mapstructure:"cache_size"`
 }
 

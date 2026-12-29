@@ -1,5 +1,5 @@
 """Lab helpers (standard library only)."""
-import base64, json, os, re, time, urllib.error, urllib.request
+import base64, json, os, re, time, urllib.error, urllib.parse, urllib.request
 
 COLLECTOR = os.getenv("COLLECTOR_URL", "http://127.0.0.1:4318")
 TEMPO = os.getenv("TEMPO_URL", "http://127.0.0.1:3200")
@@ -80,6 +80,15 @@ def missing_parents(trace_id):
     with _http.open(req, timeout=20) as r:
         body = r.read()
         return int(r.headers.get("X-Trace-Missing-Parents", 0)), b"may be incomplete" in body, b"(not found)" in body
+
+
+def search_service(service):
+    """Search the index for a service through the proxy, as Grafana does. Returns the trace IDs."""
+    query = urllib.parse.urlencode({"q": f'{{resource.service.name="{service}"}}', "limit": 1000,
+                                    "start": int(time.time()) - 3600, "end": int(time.time()) + 60})
+    req = urllib.request.Request(f"{PROXY}/api/search?{query}", headers={"X-Scope-OrgID": INDEX})
+    with _http.open(req, timeout=20) as r:
+        return {t["traceID"].zfill(32) for t in json.load(r).get("traces") or []}
 
 
 def lookup(trace_id):

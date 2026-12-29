@@ -23,3 +23,14 @@ datasources:
       streamingEnabled: {search: false, metrics: false}
     secureJsonData:
       httpHeaderValue1: index
+  # With INDEX_SERVICES=true: searches services in the index, and opens the full trace.
+  - name: Tempo (search the index)
+    uid: tempo-search-index
+    type: tempo
+    access: proxy
+    url: http://proxy:3201
+    jsonData:
+      httpHeaderName1: X-Scope-OrgID
+      streamingEnabled: {search: false, metrics: false}
+    secureJsonData:
+      httpHeaderValue1: index

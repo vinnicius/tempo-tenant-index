@@ -95,7 +95,8 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Old trace, not indexed, or index down: use the header or, without one, the list.
 	if len(tenants) == 0 {
 		source = sourceOrg
-		if r.Header.Get(orgHeader) == "" {
+		// A data source that searches the index sends its tenant, which has no trace data.
+		if org := r.Header.Get(orgHeader); org == "" || org == p.indexTenant {
 			source, tenants = sourceList, p.active.get(r.Context())
 			if len(tenants) == 0 {
 				msg, status := "trace not in the index", http.StatusNotFound

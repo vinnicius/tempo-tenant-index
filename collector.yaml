@@ -10,6 +10,7 @@ connectors:
   tenantindex:
     tenant_attribute: tenant.id
     index_tenant: index
+    index_services: ${env:INDEX_SERVICES:-false}  # true: search by service
     cache_size: 100000
   routing:
     table:

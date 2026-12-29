@@ -17,6 +17,7 @@ to write the index. Anything else works too, as long as it follows the format be
 - Trace ID lookup: reads the `index` tenant and forwards the query with `X-Scope-OrgID: a|b|c`.
 - Trace not in the index, or index failing: searches the tenants in the `X-Scope-OrgID` header, if
   the data source sends one. Otherwise, searches the tenants that the index itself lists as active.
+  A header with only the index tenant counts as no header.
 - Other requests (search, TraceQL): go straight to Tempo, with the data source's header.
 - The response carries `X-Trace-Index` (`hit`, `header` or `list`), which says where the tenants
   came from.
@@ -103,6 +104,9 @@ In Tempo's own `index` tenant, one span per (trace, tenant) pair:
 - `traceId`: the same as the original trace
 - span attribute `index.tenant`: tenant name (string)
 
+Optionally, one span per (trace, tenant, service), with the original service in the `service.name`
+resource attribute. The proxy does not use it; it is there for searches (see "Search by service").
+
 The proxy ignores duplicates, so writing the same pair more than once does not change the result; it
 only takes up space. Tempo 3.1.2 does not remove these duplicates on read, even with the same span ID.
 
@@ -124,9 +128,26 @@ the data without one rule per tenant, Collector contrib has the
 [partitioning](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/partitioningprocessor/README.md)
 processor (alpha), which we have not tested here.
 
-Other options: `index_tenant` (default `index`) and `cache_size`, how many pairs to remember (default
+Other options: `index_tenant` (default `index`) and `cache_size`, how many records to remember (default
 100,000). An index failure only goes to the log and does not affect the original spans. Spans without
 a tenant are left out of the index and log a warning.
+
+### Search by service
+
+Set `index_services: true` in the connector to also record each span's `service.name`. It is off by
+default. Then add a Tempo data source that points to the proxy with `X-Scope-OrgID: index`:
+
+1. Search for the service, for example `{resource.service.name="checkout"}`. Only the index is searched,
+   not every tenant.
+2. Click a trace ID in the results. The proxy finds its tenants and opens the full trace.
+
+The results are index records, so only the trace ID and the service you searched for are meaningful: the
+name is always `index`, and the duration is not the real one. Filters on anything else, such as errors
+or duration, do not work there; open the trace for the details. The search does not find traces recorded
+before you turned the option on.
+
+The cost is one record per service in each tenant, instead of one per tenant, and `cache_size` has to
+hold all of them. In the lab, use `INDEX_SERVICES=true` and the "Tempo (search the index)" data source.
 
 ## Configuring Tempo for the index
 
@@ -183,6 +204,8 @@ To test header mode, start with the lab stopped and set:
 export COLLECTOR_CONFIG=collector-header.yaml TENANT_VIA=header
 ```
 
+To test search by service, also with the lab stopped, set `export INDEX_SERVICES=true`.
+
 Grafana: http://127.0.0.1:3000, admin with no password, for local use only. In Explore, choose
 "Tempo (with index)" and paste a trace ID in the TraceQL tab.
 
@@ -205,7 +228,8 @@ Unit tests: `go test -race ./...` in `proxy/` and in `collector/tenantindexconne
 - Right after a large load, Tempo can briefly stop finding a trace it was already finding (we saw
   this for about 1 to 2 s, with 50,000 traces). For the index, the proxy uses the fallback. For the
   data, any Tempo query is subject to this.
-- The index solves lookups by trace ID. Searches by other fields do not go through it.
+- The index solves lookups by trace ID and, optionally, searches by service. Searches by other fields do
+  not go through it.
 - The proxy does not support Tempo streaming (gRPC); it is turned off in the data sources.
 - In the Collector example, each instance keeps its own memory of pairs: restarts and replicas
   produce duplicates. If a write to the index fails after it is queued and runs out of retries, that

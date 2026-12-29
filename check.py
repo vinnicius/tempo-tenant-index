@@ -1,6 +1,6 @@
 """Generate spread-out traces and check the index written by the Collector, and the proxy."""
-import itertools, secrets, time
-from lab import COLLECTOR, DIRECT, INDEX, PROXY, fetch, get_raw, get_trace, lookup, missing_parents, received, send, wait_ready
+import itertools, os, secrets, time
+from lab import COLLECTOR, DIRECT, INDEX, PROXY, fetch, get_raw, get_trace, lookup, missing_parents, received, search_service, send, wait_ready
 
 TENANTS = ["tenant-a", "tenant-b", "tenant-c"]
 combos = [c for n in (1, 2, 3) for c in itertools.combinations(TENANTS, n)]
@@ -63,6 +63,14 @@ check("proxy: unknown trace, no header, returns 404", get_trace(missing, [], PRO
 check("proxy: unknown trace returns 404", get_trace(missing, TENANTS, PROXY) == {})
 check("proxy: full traces come back without a warning", all(missing_parents(t) == (0, False, False) for t in expected))
 check("proxy: warns and adds a placeholder when a span's parent did not come back", missing_parents(partial) == (1, True, True))
+if os.getenv("INDEX_SERVICES") == "true":
+    want = {t for t, e in expected.items() if "tenant-c" in e[0]} | {partial}
+    deadline = time.time() + 60
+    while (found := search_service("svc-tenant-c")) != want and time.time() < deadline:
+        time.sleep(2)
+    check(f"index: search by service finds its {len(want)} traces", found == want)
+    check("proxy: a trace found that way opens in full, with the index tenant in the header",
+          all(get_trace(t, [INDEX], PROXY) == res[t][1] for t in expected))
 pairs, raw = sum(len(e[0]) for e in expected.values()), sum(len(get_raw(t, [INDEX])) for t in expected)
 check(f"index has no duplicates: {pairs} pairs, {raw} records", raw == pairs)
 

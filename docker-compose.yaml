@@ -13,6 +13,8 @@ services:
     build: ./collector
     image: tempo-index-lab/collector:0.167.0
     command: ["--config=/etc/collector.yaml"]
+    environment:
+      INDEX_SERVICES: ${INDEX_SERVICES:-false}
     volumes: ["./${COLLECTOR_CONFIG:-collector.yaml}:/etc/collector.yaml:ro"]
     ports: ["127.0.0.1:4318:4318"]
     depends_on: [tempo]

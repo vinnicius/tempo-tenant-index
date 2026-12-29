@@ -1,4 +1,5 @@
 // Package tenantindexconnector emits one minimal span per (trace, tenant) pair,
+// or per (trace, tenant, service) with index_services,
 // with the same trace ID as the original, to be written to the index tenant.
 package tenantindexconnector
 
@@ -17,7 +18,8 @@ import (
 )
 
 const (
-	serviceName = "trace-index"
+	serviceKey  = "service.name"
+	serviceName = "trace-index" // when services are off, or the resource has none
 	tenantAttr  = "index.tenant"
 )
 
@@ -31,9 +33,9 @@ func NewFactory() connector.Factory {
 	)
 }
 
-type pair struct {
-	trace  pcommon.TraceID
-	tenant string
+type record struct {
+	trace           pcommon.TraceID
+	tenant, service string
 }
 
 type indexer struct {
@@ -42,12 +44,12 @@ type indexer struct {
 	cfg  *Config
 	log  *zap.Logger
 	next consumer.Traces
-	seen *lru.Cache[pair, struct{}]
+	seen *lru.Cache[record, struct{}]
 }
 
 func newConnector(_ context.Context, set connector.Settings, cfg component.Config, next consumer.Traces) (connector.Traces, error) {
 	c := cfg.(*Config)
-	seen, err := lru.New[pair, struct{}](c.CacheSize)
+	seen, err := lru.New[record, struct{}](c.CacheSize)
 	if err != nil {
 		return nil, err
 	}
@@ -61,23 +63,24 @@ func (*indexer) Capabilities() consumer.Capabilities {
 // ConsumeTraces never returns an error: an index failure must not make the client
 // resend the original spans, which take another path.
 func (i *indexer) ConsumeTraces(ctx context.Context, td ptrace.Traces) error {
-	// Earliest start of each (trace, tenant) pair in this batch.
-	starts := map[pair]pcommon.Timestamp{}
+	// Earliest start of each record in this batch.
+	starts := map[record]pcommon.Timestamp{}
 	missing := 0
 	for _, rs := range td.ResourceSpans().All() {
 		tenant := i.tenantOf(ctx, rs.Resource())
 		if tenant == i.cfg.IndexTenant {
 			continue
 		}
+		service := i.serviceOf(rs.Resource())
 		for _, ss := range rs.ScopeSpans().All() {
 			if tenant == "" {
 				missing += ss.Spans().Len()
 				continue
 			}
 			for _, s := range ss.Spans().All() {
-				p := pair{s.TraceID(), tenant}
-				if start, ok := starts[p]; !ok || s.StartTimestamp() < start {
-					starts[p] = s.StartTimestamp()
+				r := record{s.TraceID(), tenant, service}
+				if start, ok := starts[r]; !ok || s.StartTimestamp() < start {
+					starts[r] = s.StartTimestamp()
 				}
 			}
 		}
@@ -87,33 +90,38 @@ func (i *indexer) ConsumeTraces(ctx context.Context, td ptrace.Traces) error {
 	}
 
 	out := ptrace.NewTraces()
-	rs := out.ResourceSpans().AppendEmpty()
-	rs.Resource().Attributes().PutStr("service.name", serviceName)
-	spans := rs.ScopeSpans().AppendEmpty().Spans()
-	var added []pair
-	for p, start := range starts {
-		if known, _ := i.seen.ContainsOrAdd(p, struct{}{}); known {
+	byService := map[string]ptrace.SpanSlice{}
+	var added []record
+	for r, start := range starts {
+		if known, _ := i.seen.ContainsOrAdd(r, struct{}{}); known {
 			continue
 		}
-		added = append(added, p)
+		added = append(added, r)
+		spans, ok := byService[r.service]
+		if !ok {
+			rs := out.ResourceSpans().AppendEmpty()
+			rs.Resource().Attributes().PutStr(serviceKey, r.service)
+			spans = rs.ScopeSpans().AppendEmpty().Spans()
+			byService[r.service] = spans
+		}
 		s := spans.AppendEmpty()
-		s.SetTraceID(p.trace)
-		s.SetSpanID(spanID(p.trace, p.tenant))
+		s.SetTraceID(r.trace)
+		s.SetSpanID(r.spanID())
 		s.SetName("index")
 		s.SetKind(ptrace.SpanKindInternal)
 		s.SetStartTimestamp(start)
 		s.SetEndTimestamp(start + 1000)
-		s.Attributes().PutStr(tenantAttr, p.tenant)
+		s.Attributes().PutStr(tenantAttr, r.tenant)
 	}
 	if len(added) == 0 {
 		return nil
 	}
 	if err := i.next.ConsumeTraces(ctx, out); err != nil {
-		// Forget the pairs, to try again when more of their spans arrive.
-		for _, p := range added {
-			i.seen.Remove(p)
+		// Forget the records, to try again when more of their spans arrive.
+		for _, r := range added {
+			i.seen.Remove(r)
 		}
-		i.log.Error("failed to write the index", zap.Int("pairs", len(added)), zap.Error(err))
+		i.log.Error("failed to write the index", zap.Int("records", len(added)), zap.Error(err))
 	}
 	return nil
 }
@@ -133,8 +141,17 @@ func (i *indexer) tenantOf(ctx context.Context, res pcommon.Resource) string {
 	return ""
 }
 
-// spanID is always the same for the same pair.
-func spanID(id pcommon.TraceID, tenant string) pcommon.SpanID {
-	sum := sha256.Sum256([]byte(id.String() + "/" + tenant))
+func (i *indexer) serviceOf(res pcommon.Resource) string {
+	if i.cfg.IndexServices {
+		if v, ok := res.Attributes().Get(serviceKey); ok && v.AsString() != "" {
+			return v.AsString()
+		}
+	}
+	return serviceName
+}
+
+// spanID is always the same for the same record.
+func (r record) spanID() pcommon.SpanID {
+	sum := sha256.Sum256([]byte(r.trace.String() + "/" + r.tenant + "/" + r.service))
 	return pcommon.SpanID(sum[:8])
 }
