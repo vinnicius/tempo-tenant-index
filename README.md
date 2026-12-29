@@ -1,122 +1,129 @@
 # tempo-tenant-index
 
-Consulta de traces espalhados entre tenants do Grafana Tempo, com um índice.
+[Português](README.pt-BR.md)
 
-> Protótipo: testado só em laboratório local, com dados gerados.
+Look up traces that are spread across Grafana Tempo tenants, using an index.
 
-O `proxy/` recebe um trace ID, descobre em um índice as tenants em que ele aparece e refaz a
-consulta no Tempo com todas elas. No Grafana, ele é um data source comum do tipo Tempo.
+> Prototype: tested only in a local lab, with generated data.
 
-Só o proxy e o formato do índice são o núcleo do projeto. O que está em `collector/` é um exemplo
-de como gravar o índice; qualquer outro meio serve, desde que siga o formato abaixo.
+The `proxy/` takes a trace ID, finds the tenants it appears in by reading an index, and repeats the
+query against Tempo with all of them. In Grafana, it is a regular Tempo data source.
 
-## O proxy
+Only the proxy and the index format are the core of the project. `collector/` is an example of how
+to write the index. Anything else works too, as long as it follows the format below.
 
-- Busca por trace ID: lê a tenant `index` e repassa a busca com `X-Scope-OrgID: a|b|c`.
-- Trace fora do índice, ou índice com erro: procura nas tenants do header `X-Scope-OrgID`, se o
-  data source enviar um; senão, nas tenants ativas segundo o próprio índice.
-- Demais requisições (busca, TraceQL): passam direto para o Tempo, com o header do data source.
-- A resposta traz `X-Trace-Index` (`hit`, `header` ou `list`), que diz de onde vieram as tenants.
+Code comments, script output and error messages are currently in Portuguese.
 
-| Variável | Padrão | Uso |
+## The proxy
+
+- Trace ID lookup: reads the `index` tenant and forwards the query with `X-Scope-OrgID: a|b|c`.
+- Trace not in the index, or index failing: searches the tenants in the `X-Scope-OrgID` header, if
+  the data source sends one. Otherwise, searches the tenants that the index itself lists as active.
+- Other requests (search, TraceQL): go straight to Tempo, with the data source's header.
+- The response carries `X-Trace-Index` (`hit`, `header` or `list`), which says where the tenants
+  came from.
+
+| Variable | Default | Purpose |
 |---|---|---|
-| `TEMPO_URL` | obrigatória | Endereço do Tempo |
-| `INDEX_TENANT` | `index` | Tenant do índice |
-| `LISTEN_ADDR` | `:3201` | Onde o proxy escuta |
-| `TENANT_WINDOW` | `24h` | Período em que uma tenant conta como ativa |
-| `TENANT_LIST_TTL` | `1m` | De quanto em quanto tempo renovar a lista de tenants |
-| `SEARCH_ALL_TENANTS` | `false` | Com `true`, busca e TraceQL sem header usam a lista |
-| `TEMPO_AUTHORIZATION` | vazia | Header `Authorization` para listar as tenants, se o Tempo exigir |
+| `TEMPO_URL` | required | Tempo address |
+| `INDEX_TENANT` | `index` | Index tenant |
+| `LISTEN_ADDR` | `:3201` | Address the proxy listens on |
+| `TENANT_WINDOW` | `24h` | How far back a tenant counts as active |
+| `TENANT_LIST_TTL` | `1m` | How often to refresh the tenant list |
+| `SEARCH_ALL_TENANTS` | `false` | When `true`, search and TraceQL without a header use the list |
+| `TEMPO_AUTHORIZATION` | empty | `Authorization` header for listing tenants, if Tempo requires one |
 
-Exemplo de data source: `grafana/datasources.yaml`.
+Example data source: `grafana/datasources.yaml`.
 
-**Autorização fica fora do proxy.** Quem o acessa lê qualquer tenant que esteja no índice. Coloque
-antes dele a camada que decide quem pode ver o quê.
+**The proxy does not handle authorization.** Anyone who can reach it can read any tenant in the
+index. Put the layer that decides who can see what in front of it.
 
-## Caso de uso: muitas tenants, criadas o tempo todo
+## Use case: many tenants, created all the time
 
-Este projeto é para ambientes com centenas de tenants que surgem o tempo todo, somem só quando
-param de receber dados e não constam de nenhuma lista. O Tempo consulta várias tenants de uma vez, mas exige que quem consulta diga quais.
-Aqui isso não dá, por dois motivos:
+This project is for environments with hundreds of tenants that appear all the time, go away only
+when they stop receiving data, and are not listed anywhere. Tempo can query several tenants at
+once, but the caller has to name them. That does not work here, for two reasons:
 
-- **Não há lista.** Uma lista mantida à mão fica velha assim que surge uma tenant, e um trace que
-  passa por ela aparece incompleto, sem aviso.
-- **Listar todas custa caro.** Nesta faixa, o proxy foi mais rápido que a busca em todas (veja
-  "Quando o índice compensa").
+- **There is no list.** A hand-kept list is out of date as soon as a new tenant appears, and a trace
+  that goes through that tenant comes back incomplete, with no warning.
+- **Listing every tenant is expensive.** At this scale, the proxy was faster than searching all of
+  them (see "When the index pays off").
 
-O índice resolve os dois: a tenant nova entra nele junto com o primeiro trace que recebe, sem
-cadastro. Com poucas tenants e uma lista estável, o índice não compensa: liste todas no data source.
+The index solves both: a new tenant enters it with the first trace it receives, with no
+registration. With few tenants and a stable list, the index does not pay off: list them all in the
+data source.
 
-### Sem lista de tenants
+### Without a tenant list
 
-Não envie o header `X-Scope-OrgID` no data source. O proxy pergunta ao índice quais tenants
-receberam traces nas últimas 24 horas e guarda a resposta por 1 minuto:
+Leave the `X-Scope-OrgID` header out of the data source. The proxy asks the index which tenants
+received traces in the last 24 hours and keeps the answer for 1 minute:
 
-| Situação | Resultado |
+| Situation | Result |
 |---|---|
-| Trace no índice | Busca só nas tenants dele |
-| Trace fora do índice, ou índice com erro | Busca em todas as tenants ativas |
-| Nenhuma tenant na lista | Erro 404, ou 502 se o índice estiver fora do ar |
-| Busca por TraceQL | Erro 401 do Tempo; com `SEARCH_ALL_TENANTS=true`, busca em todas as ativas |
+| Trace in the index | Searches only its tenants |
+| Trace not in the index, or index failing | Searches all active tenants |
+| No tenants in the list | 404 error, or 502 if the index is down |
+| TraceQL search | 401 error from Tempo; with `SEARCH_ALL_TENANTS=true`, searches all active tenants |
 
-Cuidados:
+Keep in mind:
 
-- Uma tenant nova pode levar alguns segundos, mais o tempo de renovação, para entrar na lista. Isso
-  só afeta a reserva: a busca de um trace que já está no índice não depende dela.
-- Traces antigos fora do índice, de tenants paradas há mais de 24 horas, não são achados.
-  Aumente `TENANT_WINDOW` se precisar.
-- A TraceQL em centenas de tenants pesa no Tempo a cada busca, por isso vem desligada. O Tempo
-  também avalia cada tenant em separado: condições atendidas em tenants diferentes não se somam.
-- Com centenas de tenants, o header enviado ao Tempo fica grande. Se houver outro proxy entre os
-  dois, confira o limite de tamanho de header dele.
+- A new tenant can take a few seconds, plus the refresh interval, to enter the list. This affects
+  only the fallback: looking up a trace that is already in the index does not depend on it.
+- Old traces that are not in the index, from tenants idle for more than 24 hours, are not found.
+  Increase `TENANT_WINDOW` if you need them.
+- TraceQL over hundreds of tenants puts load on Tempo with every search, so it is off by default.
+  Tempo also evaluates each tenant separately: conditions met in different tenants do not add up.
+- With hundreds of tenants, the header sent to Tempo gets large. If there is another proxy between
+  the two, check its header size limit.
 
-## Formato do índice
+## Index format
 
-Na tenant `index` do próprio Tempo, um span por par (trace, tenant):
+In Tempo's own `index` tenant, one span per (trace, tenant) pair:
 
-- `traceId`: o mesmo do trace original
-- atributo de span `index.tenant`: nome da tenant (texto)
+- `traceId`: the same as the original trace
+- span attribute `index.tenant`: tenant name (string)
 
-O proxy ignora repetições, então gravar o mesmo par mais de uma vez não altera o resultado, só
-ocupa espaço. O Tempo 3.1.2 não elimina essas repetições na leitura, mesmo com o span ID igual.
+The proxy ignores duplicates, so writing the same pair more than once does not change the result; it
+only takes up space. Tempo 3.1.2 does not remove these duplicates on read, even with the same span ID.
 
-## Exemplo de gravação: conector do OTel Collector
+## Example writer: OTel Collector connector
 
-O conector `tenantindex` recebe uma cópia dos spans e grava cada par uma vez. Defina de onde vem a tenant:
+The `tenantindex` connector receives a copy of the spans and writes each pair once. Choose where the
+tenant comes from:
 
-| Origem | No conector | Exemplo completo |
+| Source | In the connector | Full example |
 |---|---|---|
-| Atributo do resource (padrão) | `tenant_attribute: tenant.id` | `collector.yaml` |
-| Header da requisição | `tenant_header: x-scope-orgid` | `collector-header.yaml` |
+| Resource attribute (default in the lab) | `tenant_attribute: tenant.id` | `collector.yaml` |
+| Request header | `tenant_header: x-scope-orgid` | `collector-header.yaml` |
 
-No modo header, o receiver precisa de `include_metadata: true`. No modo atributo, o conector
-`routing` leva cada span à tenant de origem, e cada tenant precisa de uma linha na tabela dele.
-Essa tabela fixa serve ao laboratório, não a tenants criadas o tempo todo. O conector `tenantindex`
-não depende dela: ele lê a tenant de cada resource, mesmo com várias no mesmo pacote. Para separar
-os dados sem uma regra por tenant, o Collector contrib tem o processador
+In header mode, the receiver needs `include_metadata: true`. In attribute mode, the `routing`
+connector sends each span to its own tenant, and each tenant needs a row in its table. That fixed
+table is fine for the lab, not for tenants created all the time. The `tenantindex` connector does
+not depend on it: it reads the tenant of each resource, even with several in the same batch. To split
+the data without one rule per tenant, Collector contrib has the
 [partitioning](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/partitioningprocessor/README.md)
-(alpha), que não testamos aqui.
+processor (alpha), which we have not tested here.
 
-Outras opções: `index_tenant` (padrão `index`) e `cache_size`, quantos pares lembrar (padrão 100 mil).
-Falha no índice só vai para o log e não afeta os spans originais. Spans sem tenant ficam fora do
-índice e geram um aviso.
+Other options: `index_tenant` (default `index`) and `cache_size`, how many pairs to remember (default
+100,000). An index failure only goes to the log and does not affect the original spans. Spans without
+a tenant are left out of the index and log a warning.
 
-## Configurar o Tempo para o índice
+## Configuring Tempo for the index
 
-A tenant `index` recebe um registro de cada trace de todas as tenants. Com o limite padrão de
-10 mil traces ativos (`max_traces_per_user`), o Tempo 3.1.2 **descartou 78% dos registros do
-teste e respondeu sucesso a quem enviou**. Aumente esse limite para a `index`, como em
-`tempo-overrides.yaml`, e acompanhe a métrica `tempo_discarded_spans_total`.
+The `index` tenant receives a record for every trace of every tenant. With the default limit of
+10,000 live traces (`max_traces_per_user`), Tempo 3.1.2 **dropped 78% of the records in our test and
+still reported success to the sender**. Raise that limit for `index`, as in `tempo-overrides.yaml`,
+and watch the `tempo_discarded_spans_total` metric.
 
-Os limites por tenant substituem os padrões, não se somam: sem definir a taxa ali também, o
-Tempo recusou os envios com erro 429.
+Per-tenant limits replace the defaults instead of adding to them: until we set the rate there too,
+Tempo rejected the writes with a 429 error.
 
-## Quando o índice compensa
+## When the index pays off
 
-`medir_proxy.py`, com 500 tenants, 262 mil spans e traces em 3 tenants. Tempo por busca, já com os
-dados em blocos completos, uma busca por vez (mediana / p95 em ms):
+`medir_proxy.py`, with 500 tenants, 262,000 spans and traces spread over 3 tenants. Time per lookup
+with the data already in complete blocks, one lookup at a time (median / p95 in ms):
 
-| Tenants listadas | Buscar em todas | Proxy com índice |
+| Tenants listed | Search all | Proxy with index |
 |---|---|---|
 | 5 | 6 / 9 | 13 / 15 |
 | 50 | 11 / 22 | 13 / 15 |
@@ -124,47 +131,48 @@ dados em blocos completos, uma busca por vez (mediana / p95 em ms):
 | 250 | 31 / 48 | 13 / 16 |
 | 500 | 65 / 103 | 13 / 15 |
 
-O proxy custa uma busca a mais e fica estável; a busca em todas cresce com o número de tenants.
-Com 500, ela usou cerca de 7 vezes mais CPU do Tempo (264 contra 36 ms por busca).
-É uma máquina só, com 4 CPUs, disco local e poucos dados: use a tendência, não os valores.
+The proxy costs one extra lookup and stays flat, while searching all tenants grows with their number.
+With 500, it used about 7 times more Tempo CPU (264 versus 36 ms per lookup). This is a single
+machine with 4 CPUs, local disk and little data: rely on the trend, not on the values.
 
-## Rodar o laboratório
+## Running the lab
 
-Tempo 3.1.2, Collector 0.167.0 e Grafana 13.4.1. Requer Docker e Python 3, sem pacotes extras.
+Tempo 3.1.2, Collector 0.167.0 and Grafana 13.4.1. Requires Docker and Python 3, with no extra
+packages.
 
 ```
 docker compose up -d --build
-python3 testar.py                 # gera 21 traces e confere índice e proxy
-python3 consultar.py <trace_id>   # mostra as tenants e a árvore do trace
-python3 medir_proxy.py            # medição, em um laboratório recém-criado (cerca de 2 min)
-docker compose down -v            # apaga o laboratório e os dados dele
+python3 testar.py                 # generates 21 traces and checks the index and the proxy
+python3 consultar.py <trace_id>   # shows the tenants and the trace tree
+python3 medir_proxy.py            # benchmark, on a freshly created lab (about 2 min)
+docker compose down -v            # deletes the lab and its data
 ```
 
-Para testar o modo header, comece com o laboratório parado:
+To test header mode, start with the lab stopped and set:
 
 ```
 export COLLECTOR_CONFIG=collector-header.yaml TENANT_VIA=header
 ```
 
-Grafana: http://127.0.0.1:3000, administrador sem senha, só para uso local. Em Explore, escolha
-"Tempo (com indice)" e cole um trace ID na aba TraceQL.
+Grafana: http://127.0.0.1:3000, admin with no password, for local use only. In Explore, choose
+"Tempo (com indice)" and paste a trace ID in the TraceQL tab.
 
-Testes unitários: `go test -race ./...` em `proxy/` e em `collector/tenantindexconnector/`.
+Unit tests: `go test -race ./...` in `proxy/` and in `collector/tenantindexconnector/`.
 
-## Limites conhecidos
+## Known limits
 
-- Se o índice tiver só parte das tenants de um trace, a consulta devolve só essa parte, sem aviso.
-- Logo após uma carga grande, o Tempo pode deixar de achar por instantes um trace que já achava
-  (vimos isso por cerca de 1 a 2 s, com 50 mil traces). No índice, o proxy cai na
-  reserva. Nos dados, qualquer consulta ao Tempo está sujeita a isso.
-- O índice resolve a busca por trace ID. Buscas por outros campos não passam por ele.
-- O proxy não atende o streaming (gRPC) do Tempo; ele está desligado nos data sources.
-- No exemplo do Collector, a memória de pares é de cada instância: reiniciar ou ter réplicas gera
-  repetições. Se um envio ao índice falhar depois de entrar na fila e esgotar as tentativas, o par
-  fica fora do índice até sair da memória.
-- Cada par custa cerca de 128 bytes recebidos pelo Tempo, antes da compressão. Não medimos
-  retenção, buscas simultâneas nem armazenamento em nuvem.
+- If the index has only some of a trace's tenants, the lookup returns only that part, with no warning.
+- Right after a large load, Tempo can briefly stop finding a trace it was already finding (we saw
+  this for about 1 to 2 s, with 50,000 traces). For the index, the proxy uses the fallback. For the
+  data, any Tempo query is subject to this.
+- The index solves lookups by trace ID. Searches by other fields do not go through it.
+- The proxy does not support Tempo streaming (gRPC); it is turned off in the data sources.
+- In the Collector example, each instance keeps its own memory of pairs: restarts and replicas
+  produce duplicates. If a write to the index fails after it is queued and runs out of retries, that
+  pair stays out of the index until it leaves the memory.
+- Each pair costs about 128 bytes received by Tempo, before compression. We did not measure
+  retention, concurrent lookups or cloud storage.
 
-## Licença
+## License
 
-Apache 2.0. Veja [LICENSE](LICENSE).
+Apache 2.0. See [LICENSE](LICENSE).
