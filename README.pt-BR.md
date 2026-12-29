@@ -135,6 +135,15 @@ teste e respondeu sucesso a quem enviou**. Aumente esse limite para a `index`, c
 Os limites por tenant substituem os padrões, não se somam: sem definir a taxa ali também, o
 Tempo recusou os envios com erro 429.
 
+### Retenção
+
+Guarde a tenant `index` pelo menos por tanto tempo quanto a tenant de maior retenção. Caso contrário,
+os registros do índice expiram antes, e o proxy deixa de saber onde estão traces que ainda existem. Com
+uma retenção única para todas as tenants, incluindo a `index`, não há nada a configurar.
+
+Para definir só a da `index`, use `compaction.block_retention` em `tempo-overrides.yaml`. Sem isso, o
+Tempo usa o `block_retention` global.
+
 ## Quando o índice compensa
 
 `bench_proxy.py`, com 500 tenants, 262 mil spans e traces em 3 tenants. Tempo por busca, já com os
@@ -182,6 +191,12 @@ Testes unitários: `go test -race ./...` em `proxy/` e em `collector/tenantindex
   escolha: o objetivo é uma visão rápida do trace, não a garantia de que ele está completo. Procurar em
   todas as tenants para preencher as lacunas anularia esse ganho. Se uma investigação precisar dos
   spans que faltam, procure-os depois com uma consulta mais cuidadosa, listando as tenants direto no Tempo.
+- O proxy não distingue um span expirado de um ausente: depois que o Tempo apaga um bloco, a resposta é
+  a mesma de um span que nunca existiu. Se as tenants tiverem retenções diferentes, o índice pode apontar
+  para uma tenant cujos spans já expiraram. O trace então volta sem essa parte, e o aviso, quando há, é
+  o mesmo de qualquer pai ausente.
+- Abrir um trace que já expirou também no índice, por um link antigo, por exemplo, aciona a reserva: uma
+  busca nas tenants do header ou em todas as ativas, que é a cara e em geral não acha nada.
 - Logo após uma carga grande, o Tempo pode deixar de achar por instantes um trace que já achava
   (vimos isso por cerca de 1 a 2 s, com 50 mil traces). No índice, o proxy cai na
   reserva. Nos dados, qualquer consulta ao Tempo está sujeita a isso.

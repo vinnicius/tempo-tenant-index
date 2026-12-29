@@ -138,6 +138,15 @@ and watch the `tempo_discarded_spans_total` metric.
 Per-tenant limits replace the defaults instead of adding to them: until we set the rate there too,
 Tempo rejected the writes with a 429 error.
 
+### Retention
+
+Keep the `index` tenant for at least as long as the tenant with the longest retention. Otherwise the
+index records expire first, and the proxy no longer knows where to find traces that still exist. With
+a single retention for every tenant, `index` included, there is nothing to configure.
+
+To set it for `index` only, use `compaction.block_retention` in `tempo-overrides.yaml`. Without it,
+Tempo uses the global `block_retention`.
+
 ## When the index pays off
 
 `bench_proxy.py`, with 500 tenants, 262,000 spans and traces spread over 3 tenants. Time per lookup
@@ -186,6 +195,13 @@ Unit tests: `go test -race ./...` in `proxy/` and in `collector/tenantindexconne
   a deliberate trade-off: the goal is a fast view of the trace, not a guarantee that it is complete.
   Searching every tenant to fill the gaps would undo that gain. If an investigation needs the missing
   spans, look for them later with a more careful query, naming the tenants directly in Tempo.
+- The proxy cannot tell an expired span from a missing one: once Tempo deletes a block, the answer looks
+  as if the span had never existed. If tenants have different retentions, the index can point to a
+  tenant whose spans have already expired. The trace then comes back without that part, and the
+  warning, if any, is the same one shown for any missing parent.
+- Opening a trace that has expired from the index too, for example from an old link, triggers the
+  fallback: a search across the tenants in the header or all active ones, the expensive kind, which
+  usually finds nothing.
 - Right after a large load, Tempo can briefly stop finding a trace it was already finding (we saw
   this for about 1 to 2 s, with 50,000 traces). For the index, the proxy uses the fallback. For the
   data, any Tempo query is subject to this.
