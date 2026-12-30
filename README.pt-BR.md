@@ -64,8 +64,14 @@ caminho pode não enviar os spans dele.
 no índice. Uma camada antes dele só controla quem chega ao proxy, porque o proxy troca o
 `X-Scope-OrgID` recebido pelas tenants que encontra.
 
-Coloque o controle de acesso por tenant **entre o proxy e o Tempo**, onde o `X-Scope-OrgID` traz a
-lista completa de tenants, e não deixe mais nada acessar o Tempo diretamente. Essa camada:
+A montagem mais simples é um **data source restrito**: libere o proxy só para quem já pode ver todas
+as tenants, como SREs, e mantenha os usuários de cada tenant no data source do Tempo deles. Deixe o
+Tempo e o proxy acessíveis só pelo Grafana, pelos Collectors e entre si: o `X-Scope-OrgID` escolhe
+uma tenant, não autentica ninguém.
+
+Se quem tem acesso a só algumas tenants também precisar do proxy, isso não basta. Coloque o controle
+de acesso por tenant **entre o proxy e o Tempo**, onde o `X-Scope-OrgID` traz a lista completa de
+tenants, e não deixe mais nada acessar o Tempo diretamente. Essa camada:
 
 - identifica o usuário pelo header `Authorization`, que o proxy repassa. É o único header de
   identidade enviado quando o proxy lê o índice

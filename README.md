@@ -65,8 +65,14 @@ service in the path may not report its spans.
 tenant in the index. A layer in front of it can only control who reaches the proxy, because the proxy
 replaces the incoming `X-Scope-OrgID` with the tenants it finds.
 
-Put per-tenant access control **between the proxy and Tempo**, where `X-Scope-OrgID` has the full
-list of tenants, and let nothing else reach Tempo directly. That layer:
+The simplest setup is a **restricted data source**: give the proxy only to people who may already see
+every tenant, such as SREs, and keep each tenant's users on their own Tempo data source. Keep Tempo
+and the proxy reachable only from Grafana, the Collectors and each other: `X-Scope-OrgID` selects a
+tenant, it does not authenticate anyone.
+
+If people with access to only some tenants also need the proxy, that is not enough. Put per-tenant
+access control **between the proxy and Tempo**, where `X-Scope-OrgID` has the full list of tenants,
+and let nothing else reach Tempo directly. That layer:
 
 - identifies the user by the `Authorization` header, which the proxy passes on. It is the only
   identity header sent when the proxy reads the index
