@@ -61,8 +61,21 @@ is the one of its known children, and it counts in the number of spans and servi
 A missing parent does not always mean a gap in the index: the data may still be arriving, or a
 service in the path may not report its spans.
 
-**The proxy does not handle authorization.** Anyone who can reach it can read any tenant in the
-index. Put the layer that decides who can see what in front of it.
+**The proxy does not handle authorization.** By itself, it lets anyone who can reach it read any
+tenant in the index. A layer in front of it can only control who reaches the proxy, because the proxy
+replaces the incoming `X-Scope-OrgID` with the tenants it finds.
+
+Put per-tenant access control **between the proxy and Tempo**, where `X-Scope-OrgID` has the full
+list of tenants, and let nothing else reach Tempo directly. That layer:
+
+- identifies the user by the `Authorization` header, which the proxy passes on. It is the only
+  identity header sent when the proxy reads the index
+- has to allow reading the `index` tenant. Whoever can read it can see which tenants a trace went
+  through
+- decides whether to remove the forbidden tenants from the list or to deny the whole query
+
+The proxy lists the active tenants with `TEMPO_AUTHORIZATION`, not with the user's identity. We have
+not tested this setup in the lab.
 
 ## Use case: many tenants, created all the time
 

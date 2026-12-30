@@ -60,8 +60,20 @@ o dos filhos conhecidos, e ele conta no número de spans e de serviços da tela.
 Um pai ausente nem sempre é falha do índice: os dados podem ainda estar chegando, ou um serviço no
 caminho pode não enviar os spans dele.
 
-**Autorização fica fora do proxy.** Quem o acessa lê qualquer tenant que esteja no índice. Coloque
-antes dele a camada que decide quem pode ver o quê.
+**Autorização fica fora do proxy.** Sozinho, ele deixa quem o acessa ler qualquer tenant que esteja
+no índice. Uma camada antes dele só controla quem chega ao proxy, porque o proxy troca o
+`X-Scope-OrgID` recebido pelas tenants que encontra.
+
+Coloque o controle de acesso por tenant **entre o proxy e o Tempo**, onde o `X-Scope-OrgID` traz a
+lista completa de tenants, e não deixe mais nada acessar o Tempo diretamente. Essa camada:
+
+- identifica o usuário pelo header `Authorization`, que o proxy repassa. É o único header de
+  identidade enviado quando o proxy lê o índice
+- precisa liberar a leitura da tenant `index`. Quem pode lê-la vê por quais tenants um trace passou
+- decide se remove da lista as tenants proibidas ou se nega a consulta inteira
+
+O proxy lista as tenants ativas com `TEMPO_AUTHORIZATION`, não com a identidade do usuário. Não
+testamos essa montagem no laboratório.
 
 ## Caso de uso: muitas tenants, criadas o tempo todo
 
